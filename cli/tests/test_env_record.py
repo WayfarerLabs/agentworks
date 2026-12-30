@@ -145,6 +145,7 @@ VM_DAMAGE: dict[str, Any] = {
     "partial-declarer": lambda p: _vm_entry(p).update(declared_by={"kind": SENTINEL}),
     "extra-declarer-field": lambda p: _vm_entry(p)["declared_by"].update(extra=SENTINEL),
     "blank-declarer": lambda p: _vm_entry(p).update(declared_by={"kind": SENTINEL, "name": ""}),
+    "emitted-in-a-component": lambda p: _vm_entry(p).update(declared_by={"kind": "feature", "name": SENTINEL}),
     "non-table-entry": lambda p: p["components"]["vm"]["entries"].append(SENTINEL),
     "non-list-entries": lambda p: p["components"]["vm"].update(entries={SENTINEL: 1}),
     "extra-component-field": lambda p: p["components"]["vm"].update(extra=SENTINEL),
@@ -164,6 +165,7 @@ SESSION_DAMAGE: dict[str, Any] = {
     "non-string-scope": lambda p: p["ancestors"][0].update(scope=[SENTINEL]),
     "missing-scope": lambda p: p["ancestors"][0].pop("scope"),
     "scope-in-a-component": lambda p: p["components"]["session"]["entries"][0].update(scope="session"),
+    "emitted-in-a-component": lambda p: p["components"]["session"]["entries"][0]["declared_by"].update(kind="feature"),
     "extra-ancestor-field": lambda p: p["ancestors"][0].update(extra=SENTINEL),
     "duplicate-ancestor": lambda p: p["ancestors"].append(copy.deepcopy(p["ancestors"][0])),
     "both-user-scopes": lambda p: p["ancestors"][1].update(scope="admin"),
@@ -211,6 +213,7 @@ def test_a_malformed_record_names_the_command_that_replaces_it(kind: InstanceKin
         ("agent", EnvRecord({"agent": {}}, {})),
         ("agent", EnvRecord({"agent": {}}, launch_only=frozenset({"X"}))),
         ("session", EnvRecord({"session": {}})),
+        ("agent", EnvRecord({"agent": {"REGION": emitted_var("cloud", "north")}})),
     ],
     ids=[
         "missing-component",
@@ -219,6 +222,7 @@ def test_a_malformed_record_names_the_command_that_replaces_it(kind: InstanceKin
         "ancestors-off-a-session",
         "launch-only-off-a-session",
         "no-ancestors",
+        "emitted-as-applied",
     ],
 )
 def test_a_record_without_its_owner_s_shape_is_never_stored(

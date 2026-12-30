@@ -8,7 +8,7 @@ import pytest
 
 from agentworks.agents import manager as agents
 from agentworks.applied_set import apply_remedy
-from agentworks.db import AppliedStateKey
+from agentworks.db import AppliedStateKey, VersionedPayload
 from agentworks.env.record import EnvRecord, read_env
 from agentworks.env.show import show_env
 from agentworks.errors import StateError
@@ -24,7 +24,7 @@ if TYPE_CHECKING:
     from collections.abc import Callable
 
     from agentworks.config import Config
-    from agentworks.db.instance_state import InstanceKind
+    from agentworks.db.instance_state import InstanceKind, JsonObject
 
 ENV = AppliedStateKey.ENV
 
@@ -109,3 +109,22 @@ def test_a_launch_over_a_damaged_env_row_names_its_owner_and_the_apply(
     assert (caught.value.entity_kind, caught.value.entity_name) == (kind, name)
     assert name in str(caught.value)
     assert apply_remedy(kind, name) in (caught.value.hint or "")
+
+
+def test_an_entry_edited_to_look_emitted_is_refused_as_a_malformed_record(world: World) -> None:
+    entry: JsonObject = {
+        "key": "TOKEN",
+        "declared_by": {"kind": "feature", "name": "cloud"},
+        "content": {"secret": "vm-token"},
+    }
+    payload = VersionedPayload(1, {"components": {"vm": {"entries": [entry]}, "admin": {"entries": []}}})
+    world.db.instance_state.replace_applied_slices("vm", "box", "fixture", {ENV: payload})
+    commands: tuple[Callable[[], object], ...] = (
+        lambda: vms.exec_vm(world.db, world.config, "box", ["true"], interaction=REFUSE),
+        lambda: show_env(world.db, world.config, vm_name="box", interaction=REFUSE),
+        lambda: _start(world),
+    )
+    for command in commands:
+        with pytest.raises(StateError):
+            command()
+    assert world.launched == []

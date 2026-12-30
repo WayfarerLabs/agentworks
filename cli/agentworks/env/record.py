@@ -125,6 +125,7 @@ def encode_env(kind: InstanceKind, record: EnvRecord) -> VersionedPayload:
         set(record.components) != _COMPONENTS[kind]
         or (record.ancestors is not None) != is_session
         or (record.launch_only and not is_session)
+        or any(var.is_emitted for entries in record.components.values() for var in entries.values())
     ):
         raise StateError("env record does not match its owner")
     payload: JsonObject = {
@@ -232,7 +233,8 @@ def _decode_component(value: JsonValue) -> dict[str, RecordedVar]:
         if not isinstance(item, dict) or set(item) != {"key", "declared_by", "content"}:
             raise ValueError
         key, var = _decode_var(item)
-        if key in entries:
+        # A component holds declarations alone: composing one entry as emitted would have no owner to name.
+        if key in entries or var.is_emitted:
             raise ValueError
         entries[key] = var
     return entries
