@@ -194,7 +194,8 @@ def _plan(
     *,
     features: Mapping[str, CapabilityConfig],
     harness_integrations: Mapping[str, CapabilityConfig],
-    scope: SecretTarget | EnvScopes,
+    target: SecretTarget,
+    scopes: EnvScopes | None = None,
     artifacts: ArtifactsConfig,
     operation: PackageCapture | None = None,
 ) -> OwnerSetupPlan | None:
@@ -210,8 +211,6 @@ def _plan(
     )
     if not with_features and not with_harness:
         return None
-    scopes = None if isinstance(scope, SecretTarget) else scope
-    target = scope if isinstance(scope, SecretTarget) else scope.target()
     feature_inputs = FeatureInputs(kind, name, component, features, target) if with_features else None
     harness_inputs = None
     if with_harness:
@@ -336,7 +335,7 @@ def prepare_vm_setup(
                 "vm",
                 features=template.features,
                 harness_integrations=template.harness_integrations,
-                scope=SecretTarget(vm=template.env),
+                target=SecretTarget(vm=template.env),
                 artifacts=template.artifacts,
                 operation=operation,
             ),
@@ -350,7 +349,7 @@ def prepare_vm_setup(
                 harness_integrations=admin.active_harness_integrations,
                 # The VM's recorded emission is not collected: this operation replaces it before the
                 # admin's setup reads it, and what it holds then names secrets the VM's plan registers.
-                scope=SecretTarget(vm=template.env, admin=admin.env),
+                target=SecretTarget(vm=template.env, admin=admin.env),
                 artifacts=admin.artifacts,
                 operation=operation,
             ),
@@ -398,7 +397,8 @@ def prepare_agent_setup(
         "agent",
         features=template.features,
         harness_integrations=template.harness_integrations,
-        scope=scopes,
+        target=scopes.target(),
+        scopes=scopes,
         artifacts=template.artifacts,
     )
     if plan is None:
@@ -450,7 +450,8 @@ def prepare_workspace_setup(
         "workspace",
         features=template.features,
         harness_integrations=template.harness_integrations,
-        scope=scopes,
+        target=scopes.target(),
+        scopes=scopes,
         artifacts=template.artifacts,
     )
     if plan is None:
