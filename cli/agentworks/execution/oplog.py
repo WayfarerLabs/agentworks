@@ -80,10 +80,10 @@ def vm_logs(vm_name: str, *, stem: str | None = None) -> list[Path]:
     A file counts only when its whole name is
     ``<vm_name>-<timestamp>-<pid>-<suffix>-<stem>.log``, or
     ``<vm_name>-<timestamp>-<stem>.log`` as earlier releases named it, so VM
-    ``dev`` never claims VM ``dev-2``'s logs, and only when it is a file
-    or a link, never a directory so named. They stay when the VM is deleted,
-    so a VM given the name again has the earlier one's too. A missing
-    directory has none.
+    ``dev`` never claims VM ``dev-2``'s logs, and only when it is a file,
+    never a directory so named. They stay when the VM is deleted, so a VM
+    given the name again has the earlier one's too. A missing directory has
+    none.
     """
     if not LOG_DIR.is_dir():
         return []
@@ -93,7 +93,7 @@ def vm_logs(vm_name: str, *, stem: str | None = None) -> list[Path]:
         re.ASCII,
     )
     return sorted(
-        (path for path in LOG_DIR.iterdir() if shape.fullmatch(path.name) and (path.is_file() or path.is_symlink())),
+        (path for path in LOG_DIR.iterdir() if shape.fullmatch(path.name) and path.is_file()),
         reverse=True,
     )
 
