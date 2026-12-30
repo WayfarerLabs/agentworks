@@ -165,7 +165,7 @@ def shell_agent(
         config,
         registry,
         vm,
-        targets=[scopes.collection_target(label=f"agent-shell={agent.name}")],
+        targets=[scopes.target(label=f"agent-shell={agent.name}")],
         scope=agent_scope(db, vm.name, agent.name),
         interaction=interaction,
     ) as (vm_node, resolver, _ops_ctx):
@@ -263,7 +263,7 @@ def exec_agent(
         config,
         registry,
         vm,
-        targets=[scopes.collection_target(label=f"agent-exec={agent.name}")],
+        targets=[scopes.target(label=f"agent-exec={agent.name}")],
         scope=agent_scope(db, vm.name, agent.name),
         interaction=interaction,
     ) as (vm_node, resolver, _ops_ctx):

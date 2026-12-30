@@ -118,7 +118,7 @@ def shell_vm(
         config,
         registry,
         vm,
-        targets=[scopes.collection_target(label=f"vm-shell={vm.name}")],
+        targets=[scopes.target(label=f"vm-shell={vm.name}")],
         interaction=interaction,
     ) as (vm_node, resolver, _ops_ctx):
         from agentworks.vms.sites import site_platform_name
@@ -272,7 +272,7 @@ def exec_vm(
         config,
         registry,
         vm,
-        targets=[scopes.collection_target(label=f"vm-exec={vm.name}")],
+        targets=[scopes.target(label=f"vm-exec={vm.name}")],
         interaction=interaction,
     ) as (vm_node, resolver, _ops_ctx):
         from agentworks.vms.sites import site_platform_name

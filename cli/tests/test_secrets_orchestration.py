@@ -24,6 +24,8 @@ from agentworks.env import EnvEntry, SecretEnvEntry
 from agentworks.env.applied import EnvScopes, ScopeTable
 from agentworks.env.record import emitted_var
 from agentworks.errors import StateConflictError, StateError, ValidationError
+from agentworks.harness_setup.inputs import SetupInputs
+from agentworks.schema import CapabilityConfig
 from agentworks.secrets import (
     SecretTarget,
     compute_needed_secrets,
@@ -566,7 +568,7 @@ def test_an_emitted_secret_name_joins_what_a_command_collects_and_nothing_it_dec
             ("agent", "dev"),
         ),
     )
-    target = scopes.collection_target()
+    target = scopes.target()
 
     # No name here is declared. The emitted one is accepted all the same, since its record may outlive a
     # declaration; an authored one still needs the caller to allow it.
@@ -575,16 +577,21 @@ def test_an_emitted_secret_name_joins_what_a_command_collects_and_nothing_it_dec
     needed = compute_needed_secrets([target], registry, allow_transient_auto_declare=True)
     # An authored winner stays needed under the emission that shadows it.
     assert [decl.name for decl in needed] == ["outer-authored", "inner"]
-    emitted_alone = EnvScopes(vm=ScopeTable({}, scopes.vm.emitted, scopes.vm.emitter)).collection_target()
+    emitted_alone = EnvScopes(vm=ScopeTable({}, scopes.vm.emitted, scopes.vm.emitter)).target()
     assert [decl.name for decl in compute_needed_secrets([emitted_alone], registry)] == [
         "retired",
         "loses-to-agent",
         "loses-to-its-own-scope",
     ]
 
-    # What the operator declared reads the same with and without emission.
+    # What the operator declared reads the same with and without emission, a setup's declaration hash included.
     declared = EnvScopes(vm=ScopeTable(vm), agent=ScopeTable(agent)).target()
-    assert scopes.target() == declared and target.effective_env() == declared.effective_env()
+    assert target.effective_env() == declared.effective_env()
+    hashes = [
+        SetupInputs("agent", "dev", "agent", {}, given).declaration("shell", CapabilityConfig())
+        for given in (target, declared)
+    ]
+    assert hashes[0] == hashes[1]
 
     refusal: dict[str, str] = {"entity_kind": "session", "entity_name": "s1", "message": "changed"}
     require_targets_resolved([target], {"outer-authored": "x", "inner": "y"}, **refusal)

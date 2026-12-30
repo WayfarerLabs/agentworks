@@ -211,7 +211,7 @@ def _plan(
     if not with_features and not with_harness:
         return None
     scopes = None if isinstance(scope, SecretTarget) else scope
-    target = scope if isinstance(scope, SecretTarget) else scope.collection_target()
+    target = scope if isinstance(scope, SecretTarget) else scope.target()
     feature_inputs = FeatureInputs(kind, name, component, features, target) if with_features else None
     harness_inputs = None
     if with_harness:

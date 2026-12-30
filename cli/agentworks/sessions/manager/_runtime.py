@@ -70,7 +70,7 @@ class SessionLaunchDefinition:
 
     @property
     def env_target(self) -> SecretTarget:
-        """The launch's declared env chain, for validating it and recording what the launch declares."""
+        """The launch's env chain, for validating it, collecting its secrets and recording what it declares."""
         return self.env_scopes.target(label=f"session={self.session.name}")
 
 
@@ -125,10 +125,7 @@ class PreparedSessionLaunch:
 
     @property
     def secret_targets(self) -> tuple[SecretTarget, ...]:
-        """The launch's env chain with what its ancestors' features emitted, for collecting the secrets it needs."""
-        if not self.requires_launch:
-            return ()
-        return (self.definition.env_scopes.collection_target(label=f"session={self.definition.session.name}"),)
+        return (self.definition.env_target,) if self.requires_launch else ()
 
     @property
     def requires_launch(self) -> bool:

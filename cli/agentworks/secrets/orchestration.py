@@ -85,7 +85,7 @@ class SecretTarget:
 
     ``handed_on`` holds the further secrets the site needs, which entries
     its owners' features emitted name
-    (:meth:`agentworks.env.applied.EnvScopes.collection_target`). They are no
+    (:meth:`agentworks.env.applied.EnvScopes.target`). They are no
     declaration, so declaration hashes and placeholder validation, which read
     the scopes alone, never see them.
 

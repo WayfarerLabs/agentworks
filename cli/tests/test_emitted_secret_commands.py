@@ -261,7 +261,7 @@ def test_the_secrets_a_site_collects_are_all_it_needs_to_compose(
             admin=as_admin,
             session=session,
         )
-        target = scopes.collection_target()
+        target = scopes.target()
 
         def compose(values: dict[str, str]) -> dict[str, str]:
             return session_manager._compose_session_env(

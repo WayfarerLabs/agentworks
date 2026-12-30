@@ -104,18 +104,15 @@ class EnvScopes:
         )
 
     def target(self, *, label: str | None = None) -> SecretTarget:
-        """The declared tables alone, for declaration hashes and placeholder validation."""
-        return self._target(lambda table: table.entries, label=label)
-
-    def collection_target(self, *, label: str | None = None) -> SecretTarget:
         """The target whose secrets the command collects and resolves before it composes.
 
-        It is :meth:`target` with the secret each emitted entry that wins
-        names. A declared secret that an emitted value shadows is collected
-        all the same, so it is resolved whether or not the emission still
-        stands when the command composes.
+        Its tables are the declared ones alone, which is all that declaration
+        hashes and placeholder validation read. Beside them it names the
+        secret of each emitted entry that wins. A declared secret that an
+        emitted value shadows is collected all the same, so it is resolved
+        whether or not the emission still stands when the command composes.
         """
-        return replace(self.target(label=label), handed_on=self.handed_on())
+        return replace(self._target(lambda table: table.entries, label=label), handed_on=self.handed_on())
 
     def handed_on(self) -> tuple[HandedOnSecretDecl, ...]:
         """The secret each emitted entry that wins names, each as the declaration to use when nothing declares it."""
@@ -171,7 +168,7 @@ class EnvScopes:
         return scopes
 
     def compose(self, values: Mapping[str, str], ctx: ResourceContext) -> dict[str, str]:
-        """Render the environment from the secret ``values`` resolved for :meth:`collection_target`.
+        """Render the environment from the secret ``values`` resolved for :meth:`target`.
 
         Refuses what :meth:`require_resolved` refuses.
         """

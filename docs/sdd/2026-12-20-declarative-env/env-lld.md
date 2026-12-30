@@ -289,9 +289,9 @@ class EnvScopes:
 
     @classmethod
     def of(cls, tables: Mapping[EnvScope, ScopeTable]) -> EnvScopes: ...
-    def target(self, *, label: str | None = None) -> SecretTarget: ...              # declarations alone
-    def collection_target(self, *, label: str | None = None) -> SecretTarget: ...   # target and handed_on
+    def target(self, *, label: str | None = None) -> SecretTarget: ...   # the declared tables, and handed_on
     def handed_on(self) -> tuple[HandedOnSecretDecl, ...]: ...
+    def require_resolved(self, values: Mapping[str, str]) -> None: ...
     def compose(self, values: Mapping[str, str], ctx: ResourceContext) -> dict[str, str]: ...
     def winners(self) -> Winners: ...
     def with_current_emission(self, db: Database, *, vm: str | None = None, workspace: str | None = None,
@@ -321,7 +321,7 @@ goes on without it, since it only reports: each owner whose setup composes that 
 diagnostic and reads `unavailable`. `admin` and `agent` are exclusive, as `effective_env` requires
 (`env/merge.py:42-43`). The registry is read only by the fallback.
 
-`collection_target` builds the `SecretTarget` and `compose` calls `compose_env` from the same
+`target` builds the `SecretTarget` and `compose` calls `compose_env` from the same
 tables, so the collected and composed sets come from one value and `compose_env`'s drift check
 (`env/compose.py:68-74`) keeps holding. `winners` applies `SecretTarget.effective_env`'s identity
 discard (`secrets/orchestration.py:100-121`) and walks the ladder for each key's winning scope; it
@@ -343,16 +343,19 @@ Its storage is the owner's feature setup record (`feature_setup/state.py`), as i
   returns the scopes with each owner's emission. `applied_scopes` calls it for every owner that is
   not in `applying`, so an owner being applied never takes its earlier emission. A record that
   cannot be read raises, naming its owner. `read_feature_setup` reads that slice alone.
-- `target` leaves emission out, so placeholder validation and setup's declaration hashes stay on
-  declared entries. `compose`, `winners` and `launch_record` take `supplied`.
+- `target` puts declared entries alone in the target's tables, which are all that placeholder
+  validation and setup's declaration hashes read. `compose`, `winners` and `launch_record` take
+  `supplied`.
 - `handed_on` gives the secret of each emitted entry among `winners`, as a `HandedOnSecretDecl` that
-  names the variable and the `emitter`. `collection_target` is `target` with those in
-  `SecretTarget.handed_on`, which `compute_needed_secrets` and `require_targets_resolved` add to
-  what the declared tables need. An entry that its own scope's declaration or an inner scope beats
+  names the variable and the `emitter`. `target` carries those in `SecretTarget.handed_on`, which
+  `compute_needed_secrets` and `require_targets_resolved` add to what the declared tables need. An entry that its own scope's declaration or an inner scope beats
   is no winner, so its secret is not resolved.
-- `compose` raises a `StateConflictError` naming the `emitter` when `values` lacks one of them,
-  since a record changed after the command collected its secrets. It never reaches `compose_env`'s
-  drift check.
+- `require_resolved` raises a `StateConflictError` naming the `emitter` when `values` lacks one of
+  them, since a record changed after the command collected its secrets. `compose` calls it first, so
+  such a secret never reaches `compose_env`'s drift check. `session create` and an agent's or a
+  workspace's setup call it under their set, before their first change. It leaves out the declared
+  entries, which are the very ones each command collected from. Consoles rebuild their panes'
+  targets from the rows instead, and check them whole with `require_targets_resolved`.
 - `emission=False` is for a caller a feature setup record must not stop: readiness, routing and
   artifact inspection, which compare declarations alone, and `env show`, which joins the emission
   itself and, when a record cannot be read, warns and goes on without any.
