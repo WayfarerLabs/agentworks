@@ -21,6 +21,7 @@ if TYPE_CHECKING:
     from agentworks.declared_files.features import DeclaresFiles
     from agentworks.declared_files.record import FilesComponent
     from agentworks.env import EnvEntry, ResourceContext
+    from agentworks.env.merge import EmittedEnv
     from agentworks.execution.access import VMAccess
     from agentworks.feature_setup.session import SessionEmission
     from agentworks.resources.registry import Registry
@@ -125,6 +126,7 @@ class _SessionEnvScopes(NamedTuple):
 
     Named-tuple shape (rather than a 5-tuple) keeps callers readable and
     leaves room for a new scope without breaking unpacking sites.
+    ``emitted`` is what features emitted at these scopes, read with them.
     """
 
     vm: dict[str, EnvEntry]
@@ -132,6 +134,7 @@ class _SessionEnvScopes(NamedTuple):
     admin: dict[str, EnvEntry] | None
     agent: dict[str, EnvEntry] | None
     session: dict[str, EnvEntry]
+    emitted: EmittedEnv
 
 
 def _resolve_session_env_scopes(
@@ -160,6 +163,7 @@ def _resolve_session_env_scopes(
     composed scope whose declared files differ from its record.
     """
     from agentworks.agents.templates import resolve_live_template as _resolve_agent_template
+    from agentworks.env.scopes import emitted_env
     from agentworks.vms.admin_templates import resolve_live_template as _resolve_admin_template
     from agentworks.vms.templates import resolve_live_template as _resolve_vm_template
     from agentworks.workspaces.templates import resolve_live_template as _resolve_ws_template
@@ -196,6 +200,7 @@ def _resolve_session_env_scopes(
         admin=admin_env,
         agent=agent_env,
         session=session_template.env,
+        emitted=emitted_env(db, vm=vm.name, workspace=ws.name, agent=None if mode == SessionMode.ADMIN else agent_name),
     )
     from agentworks.secrets import SecretTarget
 
@@ -269,6 +274,7 @@ def _session_secret_target_pre_create(
     workspace or agent this command creates has no row yet and is skipped.
     """
     from agentworks.agents.templates import resolve_live_template as _resolve_live_agent_tmpl
+    from agentworks.env.scopes import emitted_env
     from agentworks.secrets import SecretTarget
     from agentworks.vms.admin_templates import resolve_live_template as _resolve_admin_template
     from agentworks.vms.templates import resolve_live_template as _resolve_vm_tmpl
@@ -304,12 +310,23 @@ def _session_secret_target_pre_create(
         agent_env = live_agent_template.env
         agent_declaration = (existing_agent.name, live_agent_template)
 
+    emitted = emitted_env(
+        db,
+        vm=vm.name,
+        workspace=None if new_workspace or existing_workspace is None else existing_workspace.name,
+        agent=None if existing_agent is None else existing_agent.name,
+    )
+    if new_agent:
+        # An owner this command creates has emitted nothing yet, and the admin's emission is not its
+        # agent's. What its features will emit can name only secrets its own setup plan registers.
+        emitted = emitted.without_user()
     target = SecretTarget(
         vm=vm_template.env,
         workspace=workspace_env,
         admin=admin_scope,
         agent=agent_env,
         session=session_template.env,
+        emitted=emitted,
         label=f"session={name}",
     )
     target.validate_context(context)
@@ -359,6 +376,7 @@ def _session_secret_target(
         admin=scopes.admin,
         agent=scopes.agent,
         session=scopes.session,
+        emitted=scopes.emitted,
         label=f"session={session_name}",
     )
 
@@ -385,7 +403,6 @@ def _resolve_session_env(
     """
     from agentworks.env import compose_env
     from agentworks.env.identity import LAUNCH_IDENTITY_ENV
-    from agentworks.env.scopes import emitted_env
 
     scopes = _resolve_session_env_scopes(
         registry,
@@ -410,7 +427,7 @@ def _resolve_session_env(
         admin=scopes.admin,
         agent=scopes.agent,
         session=scopes.session,
-        emitted=emitted_env(db, vm=vm.name, workspace=ws.name, agent=None if scopes.agent is None else agent_name),
+        emitted=scopes.emitted,
     )
     reserved = (LAUNCH_IDENTITY_ENV | {"AGENTWORKS_SESSION_UUID", "AGENTWORKS_RUN_ID"}).intersection(resolved)
     if reserved:

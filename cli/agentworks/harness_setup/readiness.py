@@ -115,6 +115,7 @@ def _applicable_evidence(
     access: VMAccess,
 ) -> SetupEvidence:
     from agentworks.agents.templates import resolve_live_template as resolve_agent
+    from agentworks.env.merge import EmittedEnv
     from agentworks.harness_setup.inputs import SetupInputs
     from agentworks.secrets.orchestration import SecretTarget
     from agentworks.vms.admin_templates import resolve_live_template as resolve_admin
@@ -131,7 +132,7 @@ def _applicable_evidence(
             name=vm.name,
             component="vm",
             activations=vm_template.harness_integrations,
-            target=SecretTarget(vm=vm_template.env),
+            target=SecretTarget(vm=vm_template.env, emitted=EmittedEnv()),
         )
         remedy = f"Enable the integration activation and run 'agw vm reinit {vm.name}'."
     elif facet == "user":
@@ -142,7 +143,7 @@ def _applicable_evidence(
                 name=vm.name,
                 component="admin",
                 activations=admin.active_harness_integrations,
-                target=SecretTarget(vm=vm_template.env, admin=admin.env),
+                target=SecretTarget(vm=vm_template.env, admin=admin.env, emitted=EmittedEnv()),
             )
             username = vm.admin_username
             remedy = f"Enable the integration activation and run 'agw vm reinit {vm.name}'."
@@ -156,7 +157,7 @@ def _applicable_evidence(
                 name=agent.name,
                 component="agent",
                 activations=template.harness_integrations,
-                target=SecretTarget(vm=vm_template.env, agent=template.env),
+                target=SecretTarget(vm=vm_template.env, agent=template.env, emitted=EmittedEnv()),
             )
             username = agent.linux_user
             remedy = f"Enable the integration activation and run 'agw agent reinit {agent.name}'."
@@ -170,7 +171,7 @@ def _applicable_evidence(
             name=workspace.name,
             component="workspace",
             activations=project.harness_integrations,
-            target=SecretTarget(vm=vm_template.env, workspace=project.env),
+            target=SecretTarget(vm=vm_template.env, workspace=project.env, emitted=EmittedEnv()),
         )
         location = workspace.workspace_path
         remedy = f"Inspect {workspace.workspace_path} and explicitly recreate workspace '{workspace.name}' with setup."

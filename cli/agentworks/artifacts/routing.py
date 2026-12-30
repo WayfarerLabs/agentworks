@@ -15,6 +15,7 @@ from agentworks.artifacts.state import (
     declaration_digest,
     read_captures,
 )
+from agentworks.env.merge import EmittedEnv
 from agentworks.errors import ConfigError, StateError
 from agentworks.feature_setup.hints import without_withdrawn_hints
 from agentworks.feature_setup.state import read_feature_setup
@@ -622,7 +623,7 @@ def _vm_inputs(db: Database, registry: Registry, vm: VMRow) -> SetupInputs:
         vm.name,
         "vm",
         template.harness_integrations,
-        SecretTarget(vm=template.env),
+        SecretTarget(vm=template.env, emitted=EmittedEnv()),
         artifacts=template.artifacts,
     )
 
@@ -639,7 +640,7 @@ def _user_inputs(
             vm.name,
             "admin",
             admin.active_harness_integrations,
-            SecretTarget(vm=ancestor.target.vm, admin=admin.env),
+            SecretTarget(vm=ancestor.target.vm, admin=admin.env, emitted=EmittedEnv()),
             artifacts=admin.artifacts,
         )
     from agentworks.agents.templates import resolve_live_template as resolve_agent
@@ -653,7 +654,7 @@ def _user_inputs(
         agent.name,
         "agent",
         template.harness_integrations,
-        SecretTarget(vm=ancestor.target.vm, agent=template.env),
+        SecretTarget(vm=ancestor.target.vm, agent=template.env, emitted=EmittedEnv()),
         artifacts=template.artifacts,
     )
 
@@ -667,6 +668,6 @@ def _workspace_inputs(db: Database, registry: Registry, workspace: WorkspaceRow,
         workspace.name,
         "workspace",
         template.harness_integrations,
-        SecretTarget(vm=ancestor.target.vm, workspace=template.env),
+        SecretTarget(vm=ancestor.target.vm, workspace=template.env, emitted=EmittedEnv()),
         artifacts=template.artifacts,
     )

@@ -9,6 +9,7 @@ import pytest
 from agentworks.db import AppliedStateKey, VersionedPayload
 from agentworks.doctor import Status
 from agentworks.doctor_state import check_database
+from agentworks.env.entry import SecretEnvEntry
 from agentworks.feature_setup.model import FeatureRecord, FeatureSetupState
 from agentworks.feature_setup.state import encode_feature_setup, write_feature_setup
 from agentworks.instance_description import instance_state_data
@@ -88,7 +89,9 @@ def test_feature_setup_is_described_and_checked_without_payload_values(db, make_
 def test_vm_backup_canonicalizes_every_applied_key_a_vm_tree_can_hold(db):
     db.insert_vm("box", site="lima-local", hostname="box")
     db.insert_agent("dev", "box", "agt-dev")
-    state = FeatureSetupState(records=(FeatureRecord(component="agent", feature="double", config={}, complete=True),))
+    env = {"LITERAL": "x", "TOKEN": SecretEnvEntry(secret="handed-on")}
+    record = FeatureRecord(component="agent", feature="double", config={}, complete=True, emitted_env=env)
+    state = FeatureSetupState(records=(record,))
     write_feature_setup(db, "agent", "dev", state, operation="fixture")
     (saved,) = (record for record in db.snapshot_vm_backup_data("box")[-1] if record.key is _KEY)
     assert canonicalize_applied_slice(saved) == encode_feature_setup(state)

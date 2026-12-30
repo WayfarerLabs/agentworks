@@ -19,6 +19,7 @@ from typing import TYPE_CHECKING
 import pytest
 
 from agentworks.db import Database, InitStatus, ProvisioningStatus
+from agentworks.env.merge import EmittedEnv
 from agentworks.errors import StateError, ValidationError
 from agentworks.execution.access import Admin
 from agentworks.execution.errors import FeatureUnavailable
@@ -79,7 +80,7 @@ def _patch_common(
     monkeypatch.setattr(
         vm_manager,
         "_resolve_vm_admin_env_scopes",
-        lambda *a, **k: vm_manager._VmAdminEnvScopes(vm={}, workspace=None, admin={}),  # type: ignore[attr-defined]
+        lambda *a, **k: vm_manager._VmAdminEnvScopes(vm={}, workspace=None, admin={}, emitted=EmittedEnv()),  # type: ignore[attr-defined]
     )
     # A real, empty SecretTarget: the orchestrated root registers the
     # env target on the operation's REAL resolver, so a bare object()
@@ -451,7 +452,7 @@ def test_exec_vm_warns_but_continues_on_failed_init(
     monkeypatch.setattr(
         vm_manager,
         "_resolve_vm_admin_env_scopes",
-        lambda *a, **k: vm_manager._VmAdminEnvScopes(vm={}, workspace=None, admin={}),
+        lambda *a, **k: vm_manager._VmAdminEnvScopes(vm={}, workspace=None, admin={}, emitted=EmittedEnv()),
     )
     monkeypatch.setattr(vm_manager, "_vm_secret_target", lambda *a, **k: empty_secret_target())
     monkeypatch.setattr("agentworks.secrets.resolve_for_command", lambda *a, **k: None)
