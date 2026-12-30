@@ -311,6 +311,28 @@ def require_session_launch_identity(definition: SessionLaunchDefinition) -> Sess
     return session
 
 
+def require_launch_emission_readable(
+    db: Database, session: SessionRow, vm: VMRow, status: SessionStatus, *, replace_running: bool
+) -> None:
+    """Refuse a launch that a feature setup record of its VM, workspace or agent would stop, before it changes anything.
+
+    ``status`` is the session's as last observed. A session that is running
+    and stays so, or whose VM is to stay stopped, launches nothing and needs
+    no such record. This only finds the refusal early: the launch composes
+    what :func:`prepare_session_launch` reads.
+    """
+    from agentworks.feature_setup.state import read_feature_setup
+
+    if vm.desired_runtime_state is DesiredRuntimeState.STOPPED:
+        return
+    if status is SessionStatus.RUNNING and not replace_running:
+        return
+    read_feature_setup(db, "vm", vm.name)
+    read_feature_setup(db, "workspace", session.workspace_name)
+    if session.agent_name is not None:
+        read_feature_setup(db, "agent", session.agent_name)
+
+
 def prepare_session_launch(definition: SessionLaunchDefinition) -> PreparedSessionLaunch:
     """Classify eligibility and preflight this session without writing evidence.
 
