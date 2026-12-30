@@ -472,8 +472,9 @@ spec:
 - Claude can still stop at other startup questions, which Agentworks does not answer:
   - The Bypass Permissions warning, when `permission_mode` is `bypassPermissions` (as in the
     `example-claude-yolo` template) or `extra_args` has `--dangerously-skip-permissions`. To accept
-    it ahead, put `skipDangerousModePermissionPrompt: true` in the settings document that the user's
-    `claude-code` activation imports with [`settings`](native-harness-setup.md#settings-mappings).
+    it ahead, put `"skipDangerousModePermissionPrompt": true` in the settings document that the
+    user's `claude-code` activation imports with
+    [`settings`](native-harness-setup.md#settings-mappings).
   - MCP servers in a repository's `.mcp.json` that the user has not approved.
   - `CLAUDE.md` imports of files outside the folder Claude starts in.
 - A `claude setup-token` token cannot use Remote Control, and Claude ignores it under `--bare`, so a
