@@ -385,11 +385,11 @@ Its storage is the owner's feature setup record (`feature_setup/state.py`), as i
   - That read comes after the intent is recorded and the VM is running, too late to be the first to
     find a record it cannot read. So `require_launch_emission_readable`
     (`sessions/manager/_runtime.py`) reads the records earlier, only to refuse, for a session whose
-    observed status says it needs a launch. A batch calls it before it asks for consent, where one
-    refusal stops the whole batch. A single start or restart calls it before it accepts the
-    session's intent and any `--spec`. A reconcile records no intent and calls it only for sessions
-    on a VM that is off, before it starts that VM; on a running VM the later read refuses soon
-    enough. `reconcile --dry-run` calls it for each session it would start.
+    observed status says it needs a launch, or is unknown. A batch calls it before it asks for
+    consent, where one refusal stops the whole batch. A single start or restart calls it before it
+    accepts the session's intent and any `--spec`. A reconcile records no intent and calls it only
+    for sessions on a VM that is off, before it starts that VM; on a running VM the later read
+    refuses soon enough. `reconcile --dry-run` calls it for each session it would start.
 - **A session's own features** emit after that. `SessionEmission.names` holds the variables they
   set, less those the session's template authors, and `launch_record` takes them as `launch_only`.
 

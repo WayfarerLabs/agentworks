@@ -159,11 +159,11 @@ into the owner's `env` record.
   its set, before it composes, and composes and records from that one read. A command that resolves
   its secrets before it takes its set refuses as a conflict, before it changes anything, when an
   emission has since come to name a secret it did not resolve; any other changed value is used as it
-  stands. A record that cannot be read refuses a start or restart before it asks for consent,
-  records its target or starts the VM, and a reconcile before it starts the VM; `--dry-run` reports
-  the same. A start or reconcile that finds nothing to launch reads no emission, so it needs no such
-  record. A shell or `exec`, which holds no set, composes from its one read, and an owner's setup
-  reads its VM's emission under the set.
+  stands. A record that cannot be read refuses a start or restart before it records its target or
+  starts the VM, a batch before it asks for consent, and a reconcile before it starts the VM;
+  `--dry-run` reports the same. A start or reconcile that finds nothing to launch reads no emission,
+  so it needs no such record. A shell or `exec`, which holds no set, composes from its one read, and
+  an owner's setup reads its VM's emission under the set.
 
 ## Composing
 
