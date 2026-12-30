@@ -11,8 +11,8 @@ from agentworks.agents.realize import realize_agent
 from agentworks.agents.templates import ResolvedAgentTemplate
 from agentworks.db import AppliedStateKey, SessionMode, VersionedPayload
 from agentworks.env.applied import ScopeTable, applied_scopes
-from agentworks.env.record import EnvRecord, write_env
 from agentworks.env.entry import SecretEnvEntry
+from agentworks.env.record import EnvRecord, write_env
 from agentworks.errors import StateError
 from agentworks.execution.oplog import OperationLogFile as _RealOperationLogFile
 from agentworks.feature_setup.model import FeatureRecord, FeatureSetupState
@@ -254,11 +254,11 @@ def test_session_evidence_is_built_from_authored_env_whatever_its_ancestors_emit
             agent=agent,
             applying={"session": table(_authored(OWN="session"))},
         )
-        inputs = SetupInputs("session", "s1", "session", _SHELL, scopes.target())
+        inputs = SetupInputs("session", "s1", "session", _SHELL, scopes.collection_target())
         launched = _env._compose_session_env(
             registry,
             scopes,
-            values={},
+            values={"handed-on": "value"},
             vm=vm,
             ws=workspace,
             session_name="s1",

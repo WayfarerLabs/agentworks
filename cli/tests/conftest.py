@@ -28,7 +28,6 @@ from agentworks.manifests.loader import RESOURCES_DIRNAME
 from agentworks.output import Role, StatusStyle, Target, _render_header
 from agentworks.resources.registry import Registry
 from agentworks.schema import CapabilityBlock
-from tests.secret_target_support import authored_target
 from tests.ssh_fixtures import write_test_ssh_keypair
 
 if TYPE_CHECKING:

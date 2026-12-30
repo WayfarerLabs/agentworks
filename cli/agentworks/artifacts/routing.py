@@ -15,7 +15,6 @@ from agentworks.artifacts.state import (
     declaration_digest,
     read_captures,
 )
-from agentworks.env.merge import EmittedEnv
 from agentworks.errors import ConfigError, StateError
 from agentworks.feature_setup.hints import without_withdrawn_hints
 from agentworks.feature_setup.state import read_feature_setup

@@ -53,7 +53,9 @@ def warn_if_pending(
     }
 
     def warn(owner_kind: FilesOwnerKind, owner_name: str, *scopes: ProvisionedScope) -> None:
-        _warn_owner(db, registry, owner_kind, owner_name, {scope: declared[scope] for scope in scopes if scope in declared})
+        _warn_owner(
+            db, registry, owner_kind, owner_name, {scope: declared[scope] for scope in scopes if scope in declared}
+        )
 
     warn("vm", vm.name, "vm", "admin")
     if workspace is not None:

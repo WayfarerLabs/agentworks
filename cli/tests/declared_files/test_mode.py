@@ -160,10 +160,13 @@ def test_a_stored_instance_spec_mode_is_planned(
     config = make_config(manifests=[ManifestDoc("workspace-template", "team", {"files": {"base": {"text": "b\n"}}})])
     workspace = db.get_workspace("work")
     assert workspace is not None
+    registry = build_registry(config)
 
     planned = files_plan(
+        registry,
         "workspace",
-        resolve_strict_template_with_provenance(db, build_registry(config), workspace.name, workspace.template),
+        workspace.name,
+        resolve_strict_template_with_provenance(db, registry, workspace.name, workspace.template),
     ).files
 
     assert {key: entry.mode for key, entry in planned.items()} == {"base": 0o660, "bin/run": 0o770}

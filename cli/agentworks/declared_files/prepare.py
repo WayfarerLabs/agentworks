@@ -163,7 +163,9 @@ def files_plan(
     files = {
         key: PlannedFile(
             declared_mode(component, file.entry),
-            declaring_layer(resolution.provenance, ("files", key)) if file.feature is None else ("feature", file.feature),
+            declaring_layer(resolution.provenance, ("files", key))
+            if file.feature is None
+            else ("feature", file.feature),
             file.entry.root,
         )
         for key, file in scope_files_table(registry, component, owner_name, resolution.value).items()

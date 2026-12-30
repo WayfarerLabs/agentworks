@@ -20,6 +20,7 @@ if TYPE_CHECKING:
     from agentworks.agents.templates import ResolvedAgentTemplate
     from agentworks.db import AgentRow, Database, SessionRow, VMRow, WorkspaceRow
     from agentworks.db.instance_state import InstanceKind
+    from agentworks.env.entry import EmittedValue
     from agentworks.env.record import EnvScope
     from agentworks.owner_setup.lifecycle import OwnerSetupPlan
     from agentworks.resources.registry import Registry
@@ -121,7 +122,7 @@ def table(env: Mapping[str, EnvEntry]) -> ScopeTable:
     return ScopeTable({key: RecordedVar(("vm-template", "fixture"), entry) for key, entry in env.items()})
 
 
-def emit(db: Database, kind: InstanceKind, name: str, **components: dict[str, dict[str, str]]) -> None:
+def emit(db: Database, kind: InstanceKind, name: str, **components: dict[str, dict[str, EmittedValue]]) -> None:
     """Record what each feature of an owner emitted, by component, in place of its whole feature setup record."""
     records = tuple(
         FeatureRecord(

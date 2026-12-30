@@ -21,7 +21,7 @@ from pydantic import TypeAdapter
 
 from agentworks.applied_set import apply_remedy
 from agentworks.db import AppliedStateKey, AppliedStateSlice, VersionedPayload
-from agentworks.env.entry import EnvEntry, EnvVarName, literal_entry
+from agentworks.env.entry import EmittedValue, EnvEntry, EnvVarName, emitted_entry
 from agentworks.errors import StateError
 
 if TYPE_CHECKING:
@@ -68,13 +68,9 @@ class RecordedVar:
         return self.declared_by[0] == _FEATURE
 
 
-def emitted_var(feature: str, value: str) -> RecordedVar:
-    """What ``feature`` emitted, as an entry like any other.
-
-    An emitted value is never interpolated, so its entry escapes any
-    placeholder it spells and renders back to the value.
-    """
-    return RecordedVar((_FEATURE, feature), literal_entry(value))
+def emitted_var(feature: str, value: EmittedValue) -> RecordedVar:
+    """What ``feature`` emitted, as a variable like any other (:func:`emitted_entry`)."""
+    return RecordedVar((_FEATURE, feature), emitted_entry(value))
 
 
 type Winners = Mapping[str, tuple[EnvScope, RecordedVar]]

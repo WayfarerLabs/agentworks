@@ -143,9 +143,17 @@ class EnvEntry(
         ]
 
 
-def literal_entry(value: str) -> EnvEntry:
-    """An entry that renders to exactly ``value``, whatever placeholder it spells."""
-    return EnvEntry.model_validate({"value": escape_literal(value)})
+type EmittedValue = str | SecretEnvEntry
+"""What a feature emitted for one variable: a literal value, or the name of a secret whose current value it takes."""
+
+
+def emitted_entry(value: EmittedValue) -> EnvEntry:
+    """An emitted value as an entry like any other.
+
+    A literal is never interpolated, so its entry escapes any placeholder it
+    spells and renders back to the value.
+    """
+    return EnvEntry(value if isinstance(value, SecretEnvEntry) else PlaintextEnvEntry(value=escape_literal(value)))
 
 
 EnvTable = dict[EnvVarName, Annotated[EnvEntry, MergeStrategy.REPLACE]]

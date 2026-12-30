@@ -10,7 +10,6 @@ from agentworks import output
 from agentworks.artifacts.bundle import resolve_bundle
 from agentworks.artifacts.model import ArtifactComponent
 from agentworks.artifacts.names import is_artifact_name
-from agentworks.env.merge import EmittedEnv
 from agentworks.errors import NotFoundError, StateError, ValidationError
 from agentworks.harness_setup.inputs import SetupInputs
 from agentworks.harness_setup.state import UnsupportedNativeSetupVersionError, read_native_setup

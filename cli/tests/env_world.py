@@ -39,6 +39,7 @@ SECRETS = {
     "agent-token": "agent-token-value",
     "vm-workspace": "authored-ws",
     "vm-session": "authored-session",
+    "handed-on": "handed-on-value",
 }
 IDENTITY = {"AGENTWORKS_WORKSPACE": {"secret": "vm-workspace"}, "AGENTWORKS_SESSION": {"secret": "vm-session"}}
 

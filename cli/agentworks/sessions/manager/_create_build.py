@@ -327,7 +327,9 @@ def _build_session_graph(
         workspace=existing_ws,
         agent=existing_agent,
     )
-    resolver.register_targets([env_scopes.target(label=f"session={name}")], allow_transient_auto_declare=True)
+    resolver.register_targets(
+        [env_scopes.collection_target(label=f"session={name}")], allow_transient_auto_declare=True
+    )
 
     from agentworks.owner_setup.lifecycle import needs_setup, prepare_agent_setup, prepare_workspace_setup
 

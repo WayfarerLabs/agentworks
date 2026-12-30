@@ -14,6 +14,7 @@ import pytest
 
 from agentworks.agents import manager as agents
 from agentworks.artifacts import inspection, routing
+from agentworks.env.entry import SecretEnvEntry
 from agentworks.env.record import EnvRecord, write_env
 from agentworks.env.show import show_env
 from agentworks.errors import AgentworksError
@@ -145,9 +146,8 @@ def _console_admin_shell(world: World) -> Env:
 
 def _values(target: Any) -> dict[str, str]:
     """Only the secrets ``target`` collects, so composing any other fails."""
-    return {
-        entry.secret: SECRETS[entry.secret] for entry in target.effective_env().values() if entry.secret is not None
-    }
+    needed = (*target.authored_secrets().values(), *(decl.name for decl in target.handed_on))
+    return {name: SECRETS[name] for name in needed}
 
 
 def _show(**names: str) -> Callable[[World], Env]:
@@ -353,14 +353,23 @@ def test_a_site_reads_what_was_recorded_whatever_is_declared_since(
 @pytest.mark.parametrize("name", SITES)
 def test_a_site_composes_what_features_emitted_and_fingerprints_only_what_is_declared(world: World, name: str) -> None:
     placeholder = "${agw:vm_name}"
+    # Declared nowhere, like the secret of a retired declaration, and resolvable only where one wins.
+    handed_on, unsupplied = SecretEnvEntry(secret="handed-on"), SecretEnvEntry(secret="unsupplied")
     emit(
         world.db,
         "vm",
         "box",
-        vm={"cloud": {"FROM_FEATURE": placeholder, "VM_HOME": "beaten"}},
+        vm={
+            "cloud": {
+                "FROM_FEATURE": placeholder,
+                "FEATURE_TOKEN": handed_on,
+                "VM_HOME": unsupplied,
+                "USER_FEATURE": unsupplied,
+            }
+        },
         admin={"cloud": {"USER_FEATURE": "admin"}},
     )
-    emit(world.db, "workspace", "work", workspace={"cloud": {"TEAM": "beaten"}})
+    emit(world.db, "workspace", "work", workspace={"cloud": {"TEAM": unsupplied}})
     emit(world.db, "agent", "builder", agent={"cloud": {"USER_FEATURE": "agent"}})
     site = SITES[name]
 
@@ -371,7 +380,12 @@ def test_a_site_composes_what_features_emitted_and_fingerprints_only_what_is_dec
         assert given == site.expected
         return
     user = "agent" if "AGENT_TOKEN" in site.expected else "admin"
-    assert given == {**site.expected, "FROM_FEATURE": placeholder, "USER_FEATURE": user}
+    assert given == {
+        **site.expected,
+        "FROM_FEATURE": placeholder,
+        "FEATURE_TOKEN": "handed-on-value",
+        "USER_FEATURE": user,
+    }
 
 
 def test_a_console_s_panes_park_the_recorded_env_and_record_nothing(

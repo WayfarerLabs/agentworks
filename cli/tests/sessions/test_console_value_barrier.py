@@ -12,6 +12,7 @@ from agentworks.db import SessionMode
 from agentworks.env.entry import EnvEntry
 from agentworks.env.record import EnvRecord, write_env
 from agentworks.errors import ValidationError
+from agentworks.secrets import SecretTarget
 from agentworks.secrets.policy import TtyInteractionPolicy
 from agentworks.sessions import multi_console as mc
 from agentworks.vms.admin import AdminConfig
@@ -53,7 +54,7 @@ def test_a_resolved_secret_and_bad_pane_context_preserve_all_runtimes(
     guest = console_guest_factory(model)
     before = deepcopy(model._sessions)
     values = {"pane-key": "literal${agw:session_name}-secret"}
-    secret_target = authored_target(vm={"TOKEN": EnvEntry.model_validate({"secret": "pane-key"})})
+    secret_target = SecretTarget(vm={"TOKEN": EnvEntry.model_validate({"secret": "pane-key"})})
     monkeypatch.setattr(mc, "_console_build_secret_targets", lambda *a, **kw: [secret_target])
     monkeypatch.setattr("agentworks.secrets.resolver.Resolver.resolve", lambda self: None)
     monkeypatch.setattr("agentworks.secrets.resolver.Resolver.values", property(lambda self: dict(values)))

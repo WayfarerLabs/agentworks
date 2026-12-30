@@ -24,17 +24,16 @@ from agentworks.env.render import render_plaintext
 from agentworks.env.view import EnvView, ResolvedEnvRow, RowMark, ScopeStatus, print_scopes, print_table
 from agentworks.errors import StateError, ValidationError
 from agentworks.interpolation import runtime_values
-from agentworks.secrets.base import HandedOnSecretDecl, SecretDecl
+from agentworks.secrets.base import SecretDecl
 from agentworks.secrets.outcomes import format_outcome
 from agentworks.secrets.policy import require_exact_tty_interaction_policy
 
 if TYPE_CHECKING:
-    from collections.abc import Mapping
+    from collections.abc import Iterable, Mapping
 
     from agentworks.config import Config  # noqa: F401 - used in signatures
     from agentworks.db import AgentRow, Database, SessionRow, VMRow, WorkspaceRow
     from agentworks.db.instance_state import InstanceKind
-    from agentworks.env.entry import EnvEntry
     from agentworks.resources.registry import Registry
     from agentworks.secrets.policy import TtyInteractionPolicy
 
@@ -98,8 +97,8 @@ def show_env(
     # The variables a launch gets, authored or emitted, each with its winning
     # scope; identity is applied last with its own scope label.
     winners = scopes.winners()
-    authored = {key: var.entry for key, (_, var) in winners.items()}
-    plaintext = render_plaintext(authored, runtime_values(resource_ctx))
+    entries = {key: var.entry for key, (_, var) in winners.items()}
+    plaintext = render_plaintext(entries, runtime_values(resource_ctx))
 
     # Reveal mode resolves each referenced secret exactly once (deduped
     # by name; several keys may reference one secret), per-secret so one
@@ -107,7 +106,14 @@ def show_env(
     values, errors = _reveal_values(
         config,
         registry,
-        authored,
+        [
+            *(
+                SecretDecl(name=var.entry.secret, description="")
+                for _, var in winners.values()
+                if var.entry.secret is not None and not var.is_emitted
+            ),
+            *scopes.handed_on(),
+        ],
         reveal=reveal_secrets,
         interaction=interaction,
     )

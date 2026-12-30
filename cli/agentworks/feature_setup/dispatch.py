@@ -45,8 +45,9 @@ if TYPE_CHECKING:
     from pydantic import BaseModel
 
     from agentworks.db import Database
+    from agentworks.env.entry import EmittedValue
     from agentworks.env.identity import ResourceContext
-    from agentworks.env.merge import EmittedEnv, EmittedValue
+    from agentworks.env.merge import EmittedEnv
     from agentworks.execution.files import Files
     from agentworks.feature_setup.inputs import FeatureInputs
     from agentworks.native_locks import LockRequest, NativeLockSet
@@ -193,7 +194,7 @@ def run_feature_setup(
     def environment(earlier: tuple[str, ...]) -> dict[str, str]:
         """The scope env for an entry that runs after ``earlier``, the desired features declared before it."""
         own = {key: value for item in earlier for key, value in mine[item].emitted_env.items()}
-        emitted = ancestors.with_scope(EMITTED_SCOPE[inputs.component], own, owner=(inputs.kind, inputs.name))
+        emitted = ancestors.with_scope(EMITTED_SCOPE[inputs.component], own)
         return inputs.environment(values, context, emitted)
 
     try:

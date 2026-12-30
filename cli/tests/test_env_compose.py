@@ -2,13 +2,19 @@
 
 from __future__ import annotations
 
+from typing import TYPE_CHECKING
+
 import pytest
 
-from agentworks.env import EnvEntry, ResourceContext, compose_env
+from agentworks.env import EnvEntry, ResourceContext, SecretEnvEntry, compose_env
 from agentworks.env.applied import EnvScopes, ScopeTable
 from agentworks.env.record import emitted_var
-from agentworks.errors import ValidationError
+from agentworks.errors import StateConflictError, ValidationError
 from tests.env_support import recorded
+
+if TYPE_CHECKING:
+    from agentworks.env.entry import EmittedValue
+    from agentworks.env.record import EnvScope
 
 
 def _ctx(**overrides: object) -> ResourceContext:
@@ -196,10 +202,11 @@ def test_authored_values_without_applicable_identity_remain_winners(key: str) ->
 # ---------------------------------------------------------------------------
 
 
-def _scope(authored: dict[str, object], **emitted: str) -> ScopeTable:
+def _scope(authored: dict[str, object], **emitted: EmittedValue) -> ScopeTable:
     return ScopeTable(
         {key: recorded("vm-template", "fixture", entry) for key, entry in authored.items()},
         {key: emitted_var("cloud", value) for key, value in emitted.items()},
+        ("vm", "vm-1") if emitted else None,
     )
 
 
@@ -243,29 +250,22 @@ def test_an_emitted_winner_is_literal_and_its_shadowed_secret_is_not_needed() ->
 
 def test_an_emitted_secret_name_takes_the_resolved_value_by_the_same_ladder() -> None:
     named = SecretEnvEntry(secret="handed-on")
-    out = compose_env(
-        # A resolved value is used as it is, like an authored secret's.
-        values={"handed-on": "${agw:vm_name}"},
-        ctx=_ctx(),
-        vm={"OUTER": EnvEntry("vm")},
-        agent={"MINE": EnvEntry("agent")},
-        emitted=EmittedEnv(
-            vm={"FROM_VM": named, "OUTER": named},
-            user={"MINE": named, "OUTER": named},
-            owners={"vm": ("vm", "vm-1"), "user": ("agent", "a1")},
-        ),
+    scopes = EnvScopes(
+        vm=_scope({"OUTER": "vm"}, FROM_VM=named, OUTER=named), agent=_scope({"MINE": "agent"}, MINE=named, OUTER=named)
     )
+    # A resolved value is used as it is, like an authored secret's.
+    out = scopes.compose({"handed-on": "${agw:vm_name}"}, _ctx())
     assert (out["FROM_VM"], out["OUTER"], out["MINE"]) == ("${agw:vm_name}", "${agw:vm_name}", "agent")
 
 
 @pytest.mark.parametrize(
-    ("layer", "owner"), [("vm", ("vm", "vm-1")), ("workspace", ("workspace", "ws")), ("user", ("agent", "a1"))]
+    ("layer", "owner"), [("vm", ("vm", "vm-1")), ("workspace", ("workspace", "ws")), ("agent", ("agent", "a1"))]
 )
 def test_an_emitted_secret_nobody_resolved_is_a_conflict_that_names_the_emitting_owner(
-    layer: EmittedScope, owner: tuple[str, str]
+    layer: EnvScope, owner: tuple[str, str]
 ) -> None:
-    emitted = EmittedEnv().with_scope(layer, {"TOKEN": SecretEnvEntry(secret="handed-on")}, owner=owner)
-    ctx = _ctx(workspace_name="ws", agent_name="a1")
+    emitting = ScopeTable({}, {"TOKEN": emitted_var("cloud", SecretEnvEntry(secret="handed-on"))}, owner)
+    scopes = EnvScopes.of({"vm": ScopeTable({}), "workspace": ScopeTable({}), "agent": ScopeTable({}), layer: emitting})
     with pytest.raises(StateConflictError) as refused:
-        compose_env(values={}, ctx=ctx, vm={}, workspace={}, agent={}, emitted=emitted)
+        scopes.compose({}, _ctx(workspace_name="ws", agent_name="a1"))
     assert (refused.value.entity_kind, refused.value.entity_name) == owner

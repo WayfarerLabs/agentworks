@@ -715,18 +715,12 @@ def test_a_launch_receives_the_current_value_of_a_secret_an_owner_or_its_own_fea
     assert "handed-on-private" not in stored and "token-private" not in stored
 
 
-@pytest.mark.parametrize("operation", ["create", "restart"])
-def test_a_launch_whose_owner_changed_while_it_resolved_is_refused_and_touches_nothing(
-    db: Database, launch: Any, monkeypatch: pytest.MonkeyPatch, operation: str
-) -> None:
-    from agentworks.errors import StateConflictError
+def _vm_emits_another_once_resolved(db: Database, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Have the VM name ``handed-on``, which can be supplied, and ``later`` once the launch's secrets have resolved."""
     from agentworks.secrets.resolver import Resolver
 
     monkeypatch.setenv("AW_SECRET_HANDED_ON", "handed-on-private")
     _vm_emits(db, "handed-on")
-    config = launch.config({"double": {}})
-    if operation == "restart":
-        launch.running_session()
     resolve = Resolver.resolve
 
     def resolving(self: Resolver) -> None:
@@ -735,13 +729,33 @@ def test_a_launch_whose_owner_changed_while_it_resolved_is_refused_and_touches_n
 
     monkeypatch.setattr(Resolver, "resolve", resolving)
 
-    with pytest.raises(StateError) as refused:
-        _launch_session(db, launch, config, operation)
-    # A restart reports its targets' refusals together, under one error.
-    assert operation == "restart" or isinstance(refused.value, StateConflictError)
 
-    assert "kill" not in launch.events and "tmux_create" not in launch.events and operations() == []
-    assert (db.get_session("s1") is None) == (operation == "create")
+def test_a_create_whose_owner_changed_while_it_resolved_is_refused_and_touches_nothing(
+    db: Database, launch: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from agentworks.errors import StateConflictError
+
+    config = launch.config({"double": {}})
+    _vm_emits_another_once_resolved(db, monkeypatch)
+
+    with pytest.raises(StateConflictError):
+        _launch_session(db, launch, config, "create")
+
+    assert "tmux_create" not in launch.events and operations() == []
+    assert db.get_session("s1") is None
+
+
+def test_a_restart_composes_the_emission_it_collected_secrets_for(
+    db: Database, launch: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """It resolves under the set it launches from, so it reads its owners' emission once, before it resolves."""
+    config = launch.config({"double": {}})
+    launch.running_session()
+    _vm_emits_another_once_resolved(db, monkeypatch)
+
+    _launch_session(db, launch, config, "restart")
+
+    assert launch.pane_env["FROM_VM"] == "handed-on-private"
 
 
 @pytest.mark.parametrize("operation", ["create", "restart"])

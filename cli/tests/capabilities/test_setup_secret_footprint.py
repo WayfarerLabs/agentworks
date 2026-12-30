@@ -7,11 +7,11 @@ import pytest
 from agentworks.bootstrap import load_request_registry
 from agentworks.env.entry import EnvEntry
 from agentworks.harness_setup.inputs import SetupInputs
+from agentworks.secrets import SecretTarget
 from agentworks.secrets.policy import TtyInteractionPolicy
 from agentworks.secrets.resolver import Resolver
 from tests.conftest import ManifestDoc
 from tests.orchestrated_fixtures import write_operator_config
-from tests.secret_target_support import authored_target
 
 
 @pytest.mark.windows
@@ -25,7 +25,7 @@ def test_setup_registration_uses_the_same_validated_source_free_footprint(tmp_pa
         "dev",
         "agent",
         {},
-        authored_target(vm={}, agent={"TOKEN": EnvEntry.model_validate({"secret": "setup-token"})}),
+        SecretTarget(vm={}, agent={"TOKEN": EnvEntry.model_validate({"secret": "setup-token"})}),
     )
     monkeypatch.setattr(Resolver, "_resolve_declarations", lambda *a: pytest.fail("footprint resolved a source"))
     resolver = Resolver(config, registry, interaction=TtyInteractionPolicy.REFUSE)
@@ -48,4 +48,4 @@ def test_setup_footprint_names_an_ancestor_s_recorded_secret_the_config_no_longe
         {},
         SecretTarget(vm={"TOKEN": EnvEntry.model_validate({"secret": "undeclared"})}, agent={}),
     )
-    assert inputs.secret_names(registry) == ("undeclared",)
+    assert [decl.name for decl in inputs.secret_declarations(registry)] == ["undeclared"]

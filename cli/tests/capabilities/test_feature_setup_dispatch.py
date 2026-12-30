@@ -32,10 +32,10 @@ from agentworks.owner_setup.outcomes import Redactor, SetupFailure
 from agentworks.resources.graph import DisabledMark
 from agentworks.resources.registry import Registry
 from agentworks.schema import CapabilityConfig
+from agentworks.secrets import SecretTarget
 from agentworks.secrets.base import SecretDecl
 from tests.feature_fixtures import DoubleConfig, DoubleFeature, doubles, operations
 from tests.nested_locks_support import run_feature_setup_held
-from tests.secret_target_support import authored_target
 from tests.vm_access_support import Admin, RecordingVMAccess
 
 if TYPE_CHECKING:
@@ -84,7 +84,7 @@ class Case:
         self.vm = db.get_vm("box") or db.insert_vm("box", site="local", hostname="box", admin_username="admin")
         self.access = RecordingVMAccess([], Admin())
         self.context = ResourceContext(vm_name="box", platform="fixture", site="local", user="worker")
-        self.target = authored_target(vm=_env(SCOPE="scope-value", SCOPE_SECRET={"secret": "scope-secret"}))
+        self.target = SecretTarget(vm=_env(SCOPE="scope-value", SCOPE_SECRET={"secret": "scope-secret"}))
         self.failures: list[SetupFailure] = []
         self.ancestors = EmittedEnv()
 

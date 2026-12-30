@@ -15,7 +15,6 @@ import pytest
 from agentworks.agents import initializer as agent_initializer
 from agentworks.agents import manager as agent_manager
 from agentworks.declared_files.record import SecretContent, read_files
-from agentworks.env.scopes import emitted_env
 from agentworks.errors import StateError
 from agentworks.execution.access import Admin, Agent
 from agentworks.execution.requests import Script
@@ -142,7 +141,7 @@ def _composing_warnings(db: Database, config: Config, captured_output: CapturedO
 
 
 def _own_env(db: Database) -> dict[str, str]:
-    return dict(emitted_env(db, vm="box", agent="dev").user)
+    return dict(read_feature_setup(db, "agent", "dev").emitted_env("agent"))
 
 
 def test_the_certificate_is_in_place_before_sign_in_and_gone_before_the_sign_out_that_removal_runs(

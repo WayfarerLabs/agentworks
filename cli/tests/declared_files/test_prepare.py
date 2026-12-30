@@ -216,10 +216,13 @@ def test_a_workspace_plan_joins_its_template_and_its_stored_overlay(
     config = make_config(manifests=[ManifestDoc("workspace-template", "team", {"files": {"base.md": {"text": "b\n"}}})])
     workspace = db.get_workspace("work")
     assert workspace is not None
+    registry = build_registry(config)
 
     plan = files_plan(
+        registry,
         "workspace",
-        resolve_strict_template_with_provenance(db, build_registry(config), workspace.name, workspace.template),
+        workspace.name,
+        resolve_strict_template_with_provenance(db, registry, workspace.name, workspace.template),
     )
 
     assert {key: (planned.mode, planned.declared_by) for key, planned in plan.files.items()} == {

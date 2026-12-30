@@ -3,17 +3,23 @@
 from __future__ import annotations
 
 from contextlib import closing
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, cast
 
 import pytest
 
 from agentworks.agents import manager as agents
 from agentworks.db import AppliedStateKey, Database, SessionStatus, VersionedPayload
 from agentworks.env.applied import EnvScopes, ScopeTable, applied_scopes
+from agentworks.env.entry import SecretEnvEntry
 from agentworks.env.identity import ResourceContext
 from agentworks.env.record import EnvRecord, emitted_var, read_env, write_env
-from agentworks.errors import AgentworksError, ExternalError, StateError
-from agentworks.instance_description import InstanceComparison, InstanceStateDescription, InstanceStateIssueCode
+from agentworks.errors import AgentworksError, ExternalError, StateConflictError, StateError
+from agentworks.instance_description import (
+    InstanceComparison,
+    InstanceStateDescription,
+    InstanceStateIssueCode,
+    instance_state_data,
+)
 from agentworks.pending_changes import warn_if_pending
 from agentworks.runtime_state import reconcile_session
 from agentworks.secrets.resolver import Resolver
@@ -29,10 +35,12 @@ from tests.runtime_state.runtime_support import REFUSE
 if TYPE_CHECKING:
     from collections.abc import Callable
 
+    from agentworks.env.entry import EmittedValue
     from tests.conftest import CapturedOutput
 
 UNREADABLE = VersionedPayload(3, {"records": 7})
 FUTURE = VersionedPayload(99, {})
+_RESOLVE = Resolver.resolve
 
 
 def _start(world: World) -> None:
@@ -52,6 +60,10 @@ def _damage(db: Database, kind: Any, name: str, payload: VersionedPayload) -> No
     db.instance_state.replace_applied_slices(kind, name, "fixture", {AppliedStateKey.FEATURE_SETUP: payload})
 
 
+def _named(secret: str) -> SecretEnvEntry:
+    return SecretEnvEntry(secret=secret)
+
+
 # The applied scopes
 
 
@@ -60,8 +72,13 @@ def test_an_emitted_value_wins_below_its_own_scope_s_declarations_and_above_ever
         vm=ScopeTable(
             {"OWN": recorded("vm-template", "base", "authored"), "OUTER": recorded("vm-template", "base", "vm")},
             {"OWN": emitted_var("cloud", "beaten"), "FROM_VM": emitted_var("cloud", "${agw:vm_name}")},
+            ("vm", "box"),
         ),
-        agent=ScopeTable({}, {"OUTER": emitted_var("tool", "agent"), "TAKEN": emitted_var("tool", "beaten")}),
+        agent=ScopeTable(
+            {},
+            {"OUTER": emitted_var("tool", "agent"), "TAKEN": emitted_var("tool", "beaten")},
+            ("agent", "builder"),
+        ),
         session=ScopeTable({"TAKEN": recorded("session-template", "task", "session")}),
     )
 
@@ -127,11 +144,14 @@ def test_a_command_refuses_a_feature_record_it_cannot_read(world: World, payload
         ({}, {"REGION": "north"}, ["REGION"]),
         # The VM's own declaration, or the session's, wins the name whatever its feature emits.
         ({"VM_HOME": "a", "NAME": "a"}, {"VM_HOME": "b", "NAME": "b"}, []),
+        ({"TOKEN": _named("handed-on")}, {"TOKEN": _named("handed-on")}, []),
+        ({"TOKEN": _named("handed-on")}, {"TOKEN": _named("other")}, ["TOKEN"]),
+        ({"TOKEN": _named("handed-on")}, {"TOKEN": "handed-on"}, ["TOKEN"]),
     ],
-    ids=["unchanged", "changed", "gone", "new", "beaten"],
+    ids=["unchanged", "changed", "gone", "new", "beaten", "secret", "another-secret", "secret-to-literal"],
 )
 def test_a_running_session_is_stale_when_an_ancestor_s_emitted_winner_changes(
-    world: World, before: dict[str, str], after: dict[str, str], fields: list[str]
+    world: World, before: dict[str, EmittedValue], after: dict[str, EmittedValue], fields: list[str]
 ) -> None:
     emit(world.db, "vm", "box", vm={"cloud": before})
     _start(world)
@@ -284,6 +304,58 @@ def test_a_launch_composes_and_records_the_emission_that_stands_under_its_set(
         assert record.ancestors["FROM_VM"] == ("vm", emitted_var("cloud", "new"))
         assert record.ancestors["ADDED"] == ("agent", emitted_var("tool", "new"))
         assert "GONE" not in record.ancestors
+
+
+def test_an_emitted_secret_is_recorded_and_described_by_name_alone(world: World) -> None:
+    emit(world.db, "vm", "box", vm={"cloud": {"TOKEN": _named("handed-on")}})
+
+    _start(world)
+
+    [env] = world.launched
+    assert env["TOKEN"] == "handed-on-value"
+    record = read_env(world.db, "session", "run")
+    assert record is not None and record.ancestors is not None
+    assert record.ancestors["TOKEN"] == ("vm", emitted_var("cloud", _named("handed-on")))
+    stored = world.applied("session", "run")
+    described = instance_state_data(_state(world))
+    assert "handed-on-value" not in f"{stored} {described}"
+    [evidence] = [item for item in cast("Any", described)["lifecycle_evidence"] if item["key"] == "env"]
+    [listed] = [item for item in evidence["value"]["ancestors"] if item["key"] == "TOKEN"]
+    assert (listed["declared_by"], listed["kind"], listed["secret"]) == ("feature/cloud", "secret", "handed-on")
+
+
+@pytest.mark.parametrize("launch", [_create, _start_batch])
+def test_a_launch_refuses_an_emission_that_names_a_secret_it_did_not_resolve(
+    world: World, launch: Callable[[World], None]
+) -> None:
+    emit(world.db, "vm", "box", vm={"cloud": {"TOKEN": "literal"}})
+    reinit = {"cloud": {"TOKEN": _named("handed-on")}}
+    _elsewhere_before_the_set(world, launch, lambda db: emit(db, "vm", "box", vm=reinit))
+
+    with pytest.raises(StateError) as refused:
+        launch(world)
+
+    # A batch reports its targets' refusals together, under one error.
+    assert launch is _start_batch or isinstance(refused.value, StateConflictError)
+    assert world.launched == []
+    assert (world.db.get_session("run-2") is None) == (launch is _create)
+    assert world.applied("session", "run") is None
+
+    # Running the command again settles it.
+    world.monkeypatch.setattr(Resolver, "resolve", _RESOLVE)
+    (_create if launch is _create else _start_both)(world)
+    assert {env["TOKEN"] for env in world.launched} == {"handed-on-value"}
+
+
+def test_a_start_resolves_the_secret_an_emission_names_once_it_holds_its_set(world: World) -> None:
+    emit(world.db, "vm", "box", vm={"cloud": {"TOKEN": _named("unsupplied")}})
+    reinit = {"cloud": {"TOKEN": _named("handed-on")}}
+    _elsewhere_before_the_set(world, _start, lambda db: emit(db, "vm", "box", vm=reinit))
+
+    _start(world)
+
+    [env] = world.launched
+    assert env["TOKEN"] == "handed-on-value"
 
 
 @pytest.mark.parametrize("launch", [_create, _start])

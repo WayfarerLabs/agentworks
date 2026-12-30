@@ -12,10 +12,10 @@ console pane's is in the request its terminal handover parks.
 ``resolve_for_command`` call. When it lacks a secret that an authored entry
 references, the eager-resolve target and this compose site drifted apart, a
 bug in the calling command surfaced loudly rather than resolved on the
-fly (there is no resolver to fall back to, by design). When it lacks one
-that an emitted entry names, a feature setup record changed after the
-command collected its secrets: a conflict, which running the command again
-settles.
+fly (there is no resolver to fall back to, by design). A launch never comes
+here without a secret that an emitted entry names: a feature setup record
+changed after the command collected its secrets, a conflict that
+``agentworks.env.applied.EnvScopes.compose`` refuses first.
 
 Identity vars take precedence over user-defined env on key collision: an
 operator who sets AGENTWORKS_SESSION_KIND in their own env gets a load-time
@@ -29,7 +29,6 @@ from typing import TYPE_CHECKING
 from agentworks.env.identity import per_context_identity_env
 from agentworks.env.merge import effective_env
 from agentworks.env.render import render_plaintext
-from agentworks.errors import StateConflictError
 from agentworks.interpolation import runtime_values
 
 if TYPE_CHECKING:
@@ -58,7 +57,7 @@ def compose_env(
     ``env=``.
 
     What features emitted arrives in these dicts, under the scope's authored
-    entries and escaped (``agentworks.env.record.emitted_var``).
+    entries (``agentworks.env.entry.emitted_entry``).
     """
     identity = per_context_identity_env(ctx)
     merged = effective_env(

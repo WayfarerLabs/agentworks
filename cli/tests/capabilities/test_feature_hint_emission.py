@@ -23,8 +23,6 @@ from agentworks.feature_setup.state import read_feature_setup
 from agentworks.harness_setup.state import read_native_setup
 from agentworks.owner_setup.lifecycle import (
     apply_agent_setup,
-    prepare_agent_setup,
-    prepare_workspace_setup,
     withdraw_outdated_emissions,
 )
 from agentworks.owner_setup.outcomes import SetupFailure
@@ -269,7 +267,7 @@ def test_a_withdrawn_hint_is_not_routed_and_others_still_are(db, registry, vm, n
 
     assert routed() == {"shared", "note", "other"}
     template = replace(template, features=_features(second={"emit_hints": {"other": "kept"}}))
-    plan = prepare_agent_setup(db, registry, vm=vm, name="agent", template=template)
+    plan = prepare_agent(db, registry, vm=vm, name="agent", template=template)
     assert plan is not None
     withdraw_outdated_emissions(db, registry, (plan,), operation="agent-reinit")
 

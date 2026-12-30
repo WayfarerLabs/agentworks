@@ -15,6 +15,7 @@ import pytest
 from agentworks.agents import initializer as agent_initializer
 from agentworks.agents import manager as agent_manager
 from agentworks.db import InitStatus, ProvisioningStatus, SessionMode, VMStatus
+from agentworks.env.applied import applied_scopes
 from agentworks.env.entry import SecretEnvEntry
 from agentworks.errors import AgentworksError, SecretUnavailableError, StateConflictError, StateError
 from agentworks.feature_setup.model import FeatureRecord, FeatureSetupState
@@ -251,19 +252,29 @@ def test_the_secrets_a_site_collects_are_all_it_needs_to_compose(
     target: SecretTarget | None
     compose: Callable[[dict[str, str]], dict[str, str]]
     if site.endswith("session"):
-        common: dict[str, Any] = {
-            "db": db,
-            "vm": vm,
-            "ws": workspace,
-            "session_name": "s1",
-            "session_template": session_manager._resolve_template(registry, "default"),
-            "mode": SessionMode(session.mode),
-            "agent_name": session.agent_name,
-        }
-        target = session_manager._session_secret_target(registry, **common)
+        scopes = applied_scopes(
+            db,
+            registry,
+            vm,
+            workspace=workspace,
+            agent=None if as_admin else db.get_agent("dev"),
+            admin=as_admin,
+            session=session,
+        )
+        target = scopes.collection_target()
 
         def compose(values: dict[str, str]) -> dict[str, str]:
-            return session_manager._resolve_session_env(registry, values=values, linux_user=linux_user, **common)
+            return session_manager._compose_session_env(
+                registry,
+                scopes,
+                values=values,
+                vm=vm,
+                ws=workspace,
+                session_name="s1",
+                mode=SessionMode(session.mode),
+                agent_name=session.agent_name,
+                linux_user=linux_user,
+            )
 
     elif site.endswith("pane"):
         target = multi_console._pane_secret_target(db, registry, vm=vm, session=session, is_admin_pane=as_admin)

@@ -30,6 +30,7 @@ from agentworks.owner_setup.lifecycle import prepare_vm_setup
 from agentworks.owner_setup.outcomes import SetupFailure, raise_setup_failures
 from agentworks.resources.registry import Registry
 from agentworks.schema import CapabilityConfig
+from agentworks.secrets import SecretTarget
 from agentworks.vms.admin import AdminConfig
 from agentworks.vms.templates import resolve_from_dict as resolve_vm
 from agentworks.workspaces.locks import workspace_create_request
@@ -39,7 +40,6 @@ from tests.declared_files._apply_support import applying_no_files, no_files
 from tests.env_support import prepare_agent, prepare_workspace
 from tests.nested_locks_support import holding_vm
 from tests.owner_setup_support import harness_inputs, harness_plan
-from tests.secret_target_support import authored_target
 from tests.vm_access_support import answer_destination_identity
 
 # Every access a command builds is the recording fake: these tests run no ssh.
@@ -200,7 +200,7 @@ def test_fresh_owner_buffers_setup_until_atomic_row_commit(
         name,
         kind,
         {"shell": CapabilityConfig.model_validate({})},
-        authored_target(
+        SecretTarget(
             vm=_env(VM="parent"), agent=env if kind == "agent" else None, workspace=env if kind == "workspace" else None
         ),
     )
@@ -400,7 +400,7 @@ def test_config_secret_registration_and_delivery_share_actual_owner(db, vm, nati
             "a",
             "agent",
             {Harness.name: CapabilityConfig.model_validate({"token": "config-secret"})},
-            authored_target(vm={}, agent=_env(ENV_TOKEN={"secret": "env-secret"})),
+            SecretTarget(vm={}, agent=_env(ENV_TOKEN={"secret": "env-secret"})),
         )
         resolver = Resolver(MagicMock(), registry, interaction=TtyInteractionPolicy.REFUSE)
         try:
@@ -578,7 +578,7 @@ def test_setup_identity_filter_precedes_validation_resolution_and_rendering(
     from agentworks.secrets.resolver import Resolver
 
     scope = {key: entry, "CONFIG": EnvEntry("${agw:user_home_dir}/config")}
-    target = authored_target(
+    target = SecretTarget(
         vm=scope if component == "vm" else {},
         admin=scope if component == "admin" else None,
         agent=scope if component == "agent" else None,
@@ -627,13 +627,13 @@ def test_setup_projection_preserves_winning_plaintext_and_validation():
     from agentworks.interpolation import runtime_values
 
     context = ResourceContext(vm_name="box", platform="lima", site="local", user="admin")
-    target = authored_target(vm={"CONFIG": EnvEntry("${agw:session_name}")})
+    target = SecretTarget(vm={"CONFIG": EnvEntry("${agw:session_name}")})
     inputs = SetupInputs("vm", "box", "vm", {}, target)
     with pytest.raises(ValidationError):
         inputs.environment_target.validate_context(runtime_values(context))
     with pytest.raises(ValidationError):
         inputs.environment({}, context, EmittedEnv())
-    inputs = SetupInputs("vm", "box", "vm", {}, authored_target(vm=target.vm, admin={"CONFIG": EnvEntry("winner")}))
+    inputs = SetupInputs("vm", "box", "vm", {}, SecretTarget(vm=target.vm, admin={"CONFIG": EnvEntry("winner")}))
     inputs.environment_target.validate_context(runtime_values(context))
     assert inputs.environment({}, context, EmittedEnv())["CONFIG"] == "winner"
 

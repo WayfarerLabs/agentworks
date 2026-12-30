@@ -144,15 +144,11 @@ def test_an_emitted_secret_name_shows_its_feature_and_its_value_only_when_asked(
     _seed_db(db, with_workspace=False, with_agent=True)
     _emit(db, "agent", "claude", "agent", cloud={"TOKEN": SecretEnvEntry(secret="handed-on"), "PLAIN": "x"})
 
-    rows = {
-        row.key: row
-        for row in show_env(
-            db, config, agent_name="claude", reveal_secrets=resolve, interaction=TtyInteractionPolicy.REFUSE
-        )
-    }
+    view = show_env(db, config, agent_name="claude", reveal_secrets=resolve, interaction=TtyInteractionPolicy.REFUSE)
+    rows = {row.key: row for row in view.rows}
 
     row = rows["TOKEN"]
-    assert (row.scope, row.feature, row.is_secret) == ("agent", "cloud", True)
+    assert (row.scope, _feature(row), row.is_secret) == ("agent", "cloud", True)
     assert (row.rendered_value == "handed-on-value") is resolve
     assert ("handed-on-value" in repr(captured_output.lines)) is resolve
     assert not rows["PLAIN"].is_secret

@@ -2,8 +2,7 @@
 
 from __future__ import annotations
 
-import hashlib
-from dataclasses import dataclass, field, replace
+from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, cast
 
 from agentworks.artifacts.declarations import ArtifactsConfig
@@ -64,7 +63,11 @@ class SetupInputs:
         return setup_environment_target(self.target)
 
     def secret_declarations(self, registry: Registry) -> tuple[SecretDecl, ...]:
-        """Validate authored setup inputs and collect their source-free footprint, which may repeat a secret."""
+        """Validate authored setup inputs and collect their source-free footprint, which may repeat a secret.
+
+        An ancestor's applied ``env`` may name a secret the config no longer
+        declares, which still resolves by name.
+        """
         from agentworks.capabilities.activations import activation_references, validate_activations
         from agentworks.capabilities.harness_integration.kinds import HARNESS_INTEGRATION_ACTIVATIONS
         from agentworks.orchestration.secrets import secret_declarations
@@ -81,7 +84,7 @@ class SetupInputs:
                 harness_integration_for(name).require_setup_implementation(
                     facet, owner_kind=self.kind, owner_name=self.name
                 )
-        scope = compute_needed_secrets([self.environment_target], registry)
+        scope = compute_needed_secrets([self.environment_target], registry, allow_transient_auto_declare=True)
         references = activation_references(
             self.activations, field=HARNESS_INTEGRATION_ACTIVATIONS, facet=self.facet, source=source, provenance={}
         )
@@ -95,7 +98,7 @@ class SetupInputs:
         rendered values only: every hash is built from what the operator
         authored.
         """
-        return setup_environment(replace(self.target, emitted=emitted), values, context)
+        return setup_environment(self.target, values, context, emitted)
 
     def declaration(self, name: str, config: CapabilityConfig) -> dict[str, JsonValue]:
         """Capture config and each env entry's reference, as the ``env`` record's comparison projects it."""

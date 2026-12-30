@@ -39,6 +39,7 @@ from agentworks.harness_setup.inputs import SetupInputs
 from agentworks.harness_setup.state import read_native_setup, write_native_setup
 from agentworks.linux_users import managed_home
 from agentworks.owner_setup.outcomes import AppliedSetup, Redactor
+from agentworks.owner_setup.scope_env import setup_environment_target
 from agentworks.package_sources import PackageCapture
 from agentworks.secrets.orchestration import SecretTarget, require_targets_resolved
 from agentworks.vms.sites import site_platform_name
@@ -87,6 +88,10 @@ class OwnerSetupPlan:
     no activation, no declared artifact and no prior record. A component
     with a feature part always has a harness part, whose capture the
     features' emitted hints join.
+
+    ``scopes`` is what an agent's or a workspace's parts were prepared from:
+    the VM's applied env, with what the VM's features had emitted, and the
+    table the owner is applying. A VM's own plans have none.
     """
 
     kind: InstanceKind
@@ -94,6 +99,7 @@ class OwnerSetupPlan:
     component: FeatureComponent
     features: FeatureInputs | None
     harness: SetupInputs | None
+    scopes: EnvScopes | None = None
 
     def secret_declarations(self, registry: Registry) -> tuple[SecretDecl, ...]:
         """Validate both parts' authored inputs and collect their source-free footprint, each secret once."""
@@ -118,12 +124,13 @@ class OwnerSetupPlan:
         """
 
         def authored(target: SecretTarget) -> SecretTarget:
-            return replace(target, emitted=EmittedEnv())
+            return replace(target, handed_on=())
 
         return replace(
             self,
             features=None if self.features is None else replace(self.features, target=authored(self.features.target)),
             harness=None if self.harness is None else replace(self.harness, target=authored(self.harness.target)),
+            scopes=None,
         )
 
     def validate_context(self, registry: Registry, values: Mapping[str, str]) -> None:
@@ -188,7 +195,7 @@ def _plan(
     *,
     features: Mapping[str, CapabilityConfig],
     harness_integrations: Mapping[str, CapabilityConfig],
-    scope: SecretTarget,
+    scope: SecretTarget | EnvScopes,
     artifacts: ArtifactsConfig,
     operation: PackageCapture | None = None,
 ) -> OwnerSetupPlan | None:
@@ -204,7 +211,9 @@ def _plan(
     )
     if not with_features and not with_harness:
         return None
-    feature_inputs = FeatureInputs(kind, name, component, features, scope) if with_features else None
+    scopes = None if isinstance(scope, SecretTarget) else scope
+    target = scope if isinstance(scope, SecretTarget) else scope.collection_target()
+    feature_inputs = FeatureInputs(kind, name, component, features, target) if with_features else None
     harness_inputs = None
     if with_harness:
         capture = (
@@ -212,8 +221,8 @@ def _plan(
             if operation is None
             else capture_owner(registry, kind, name, component, artifacts, operation=operation)
         )
-        harness_inputs = SetupInputs(kind, name, component, harness_integrations, scope, artifacts, capture)
-    return OwnerSetupPlan(kind, name, component, feature_inputs, harness_inputs)
+        harness_inputs = SetupInputs(kind, name, component, harness_integrations, target, artifacts, capture)
+    return OwnerSetupPlan(kind, name, component, feature_inputs, harness_inputs, scopes)
 
 
 def require_prepared_setup(
@@ -259,10 +268,10 @@ def require_setup_secrets_resolved(
     """
     if plan is None:
         return
-    # Every plan of these owners has a harness part, and both parts hold one target.
-    assert plan.harness is not None
+    assert plan.scopes is not None  # a VM's own plans never come here
+    current = plan.scopes.with_current_emission(db, vm=vm.name)
     require_targets_resolved(
-        [replace(plan.harness.environment_target, emitted=_vm_emitted(db, vm))],
+        [setup_environment_target(current.collection_target())],
         values,
         entity_kind=plan.kind,
         entity_name=plan.name,
@@ -349,7 +358,7 @@ def prepare_vm_setup(
                 harness_integrations=admin.active_harness_integrations,
                 # The VM's recorded emission is not collected: this operation replaces it before the
                 # admin's setup reads it, and what it holds then names secrets the VM's plan registers.
-                target=lambda: SecretTarget(vm=template.env, admin=admin.env, emitted=EmittedEnv()),
+                scope=SecretTarget(vm=template.env, admin=admin.env),
                 artifacts=admin.artifacts,
                 operation=operation,
             ),
@@ -372,6 +381,10 @@ def prepare_agent_setup(
     Warns when the VM, whose applied ``env`` this setup takes, has declared
     changes it has not applied.
 
+    Its secrets include those the VM's features emitted by name. The agent's
+    own record does not count: the operation is about to replace it, so a
+    secret it still names must not stop the operation.
+
     ``scopes`` holds the VM's applied table and the one the agent is
     applying, or is ``None`` when it needs no setup (:func:`needs_setup`).
     The caller reads both with the layers it re-checks, since the artifact
@@ -393,7 +406,7 @@ def prepare_agent_setup(
         "agent",
         features=template.features,
         harness_integrations=template.harness_integrations,
-        scope=scopes.target(),
+        scope=scopes,
         artifacts=template.artifacts,
     )
     if plan is None:
@@ -425,8 +438,9 @@ def prepare_workspace_setup(
 ) -> OwnerSetupPlan | None:
     """Prepare this project's VM + workspace chain, without either user env.
 
-    Warns as :func:`prepare_agent_setup` does, and takes ``scopes``, the
-    VM's applied table and the one the workspace is applying, as it does.
+    Warns and collects secrets as :func:`prepare_agent_setup` does, and takes
+    ``scopes``, the VM's applied table and the one the workspace is applying,
+    as it does.
     """
     from agentworks.pending_changes import warn_if_pending
 
@@ -444,7 +458,7 @@ def prepare_workspace_setup(
         "workspace",
         features=template.features,
         harness_integrations=template.harness_integrations,
-        scope=scopes.target(),
+        scope=scopes,
         artifacts=template.artifacts,
     )
     if plan is None:
@@ -555,7 +569,7 @@ def _apply(
     if harness_inputs is not None:
         # A component without feature inputs has no feature records, so nothing emitted of its own.
         own = {} if feature_state is None else feature_state.emitted_env(plan.component)
-        emitted = ancestors.with_scope(EMITTED_SCOPE[plan.component], own, owner=(plan.kind, plan.name))
+        emitted = ancestors.with_scope(EMITTED_SCOPE[plan.component], own)
         harness_state = run_setup(
             db,
             registry,

@@ -15,6 +15,8 @@ from typing import TYPE_CHECKING, Protocol
 
 from agentworks.env.compose import compose_env
 from agentworks.env.record import LADDER, EnvRecord, RecordedVar, emitted_var, read_env
+from agentworks.errors import StateConflictError
+from agentworks.secrets.base import HandedOnSecretDecl
 from agentworks.secrets.orchestration import SecretTarget
 from agentworks.value_provenance import declaring_layer
 
@@ -42,12 +44,20 @@ class DeclaresEnv(Protocol):
 class ScopeTable:
     """One scope's ``env``: its declared variables, each with the layer that declared it, and what features emitted.
 
-    ``emitted`` holds each emitted name's value from the feature whose
-    emission is in use. A declared entry of the same name wins.
+    ``emitted`` holds each emitted name's entry from the feature whose
+    emission is in use. A declared entry of the same name wins. ``emitter``
+    is the kind and name of the instance whose features those are, for the
+    admin's scope the VM: what a wrong emission is repaired on. A table that
+    holds nothing emitted has none.
     """
 
     entries: Mapping[str, RecordedVar]
     emitted: Mapping[str, RecordedVar] = field(default_factory=dict)
+    emitter: tuple[str, str] | None = None
+
+    def __post_init__(self) -> None:
+        if bool(self.emitted) != (self.emitter is not None):
+            raise ValueError("a table names an emitter exactly when it holds emitted env")
 
     def env(self) -> dict[str, EnvEntry]:
         """The declared table as composition takes it."""
@@ -94,14 +104,28 @@ class EnvScopes:
         )
 
     def target(self, *, label: str | None = None) -> SecretTarget:
+        """The declared tables alone, for declaration hashes and placeholder validation."""
+        return self._target(lambda table: table.entries, label=label)
+
+    def collection_target(self, *, label: str | None = None) -> SecretTarget:
         """The target whose secrets the command collects and resolves before it composes.
 
-        It holds the declared tables alone, since declaration hashes and
-        placeholder validation read it too. A secret that an emitted value
-        shadows is collected all the same, so it is resolved whether or not
-        the emission still stands when the command composes.
+        It is :meth:`target` with the secret each emitted entry that wins
+        names. A declared secret that an emitted value shadows is collected
+        all the same, so it is resolved whether or not the emission still
+        stands when the command composes.
         """
-        return self._target(lambda table: table.entries, label=label)
+        return replace(self.target(label=label), handed_on=self.handed_on())
+
+    def handed_on(self) -> tuple[HandedOnSecretDecl, ...]:
+        """The secret each emitted entry that wins names, each as the declaration to use when nothing declares it."""
+        found = []
+        for key, (scope, var) in self.winners().items():
+            if var.is_emitted and var.entry.secret is not None:
+                table = self._table(scope)
+                assert table is not None and table.emitter is not None  # what won came from a table that says so
+                found.append(HandedOnSecretDecl.for_entry(var.entry.secret, env_var=key, owner=table.emitter))
+        return tuple(found)
 
     def with_current_emission(
         self, db: Database, *, vm: str | None = None, workspace: str | None = None, agent: str | None = None
@@ -115,38 +139,54 @@ class EnvScopes:
 
         A launch calls this under its lock set, before it composes: a reinit
         may have replaced an emission since the declared scopes were read,
-        which no re-check refuses, since the emitted values need nothing
-        resolved.
+        which no re-check of the declared layers sees. One that now names a
+        secret the command did not resolve is refused by :meth:`compose`.
         """
         from agentworks.feature_setup.state import read_feature_setup
 
-        def emitting(table: ScopeTable | None, state: FeatureSetupState, component: FeatureComponent) -> ScopeTable:
+        def emitting(
+            table: ScopeTable | None, component: FeatureComponent, state: FeatureSetupState, emitter: tuple[str, str]
+        ) -> ScopeTable:
             assert table is not None  # an owner is named only for a scope that is composed
-            return replace(
-                table,
-                emitted={
-                    key: emitted_var(record.feature, record.emitted_env[key])
-                    for key, record in state.emitters(component).items()
-                },
-            )
+            emitted = {
+                key: emitted_var(record.feature, record.emitted_env[key])
+                for key, record in state.emitters(component).items()
+            }
+            return replace(table, emitted=emitted, emitter=emitter if emitted else None)
 
         scopes = self
         with db.snapshot():
             if vm is not None:
                 state = read_feature_setup(db, "vm", vm)
-                scopes = replace(scopes, vm=emitting(self.vm, state, "vm"))
+                scopes = replace(scopes, vm=emitting(self.vm, "vm", state, ("vm", vm)))
                 if self.admin is not None:
-                    scopes = replace(scopes, admin=emitting(self.admin, state, "admin"))
+                    scopes = replace(scopes, admin=emitting(self.admin, "admin", state, ("vm", vm)))
             if workspace is not None:
                 state = read_feature_setup(db, "workspace", workspace)
-                scopes = replace(scopes, workspace=emitting(self.workspace, state, "workspace"))
+                emitter = ("workspace", workspace)
+                scopes = replace(scopes, workspace=emitting(self.workspace, "workspace", state, emitter))
             if agent is not None:
                 state = read_feature_setup(db, "agent", agent)
-                scopes = replace(scopes, agent=emitting(self.agent, state, "agent"))
+                scopes = replace(scopes, agent=emitting(self.agent, "agent", state, ("agent", agent)))
         return scopes
 
     def compose(self, values: Mapping[str, str], ctx: ResourceContext) -> dict[str, str]:
-        """Render the environment from the secret ``values`` resolved for :meth:`target`."""
+        """Render the environment from the secret ``values`` resolved for :meth:`collection_target`.
+
+        Refuses, naming the owner, an emitted entry whose secret is not among
+        them: the owner's features emitted it after the command collected its
+        secrets, which running the command again settles.
+        """
+        for secret in self.handed_on():
+            if secret.name not in values:
+                kind, name = secret.owner
+                raise StateConflictError(
+                    f"env that a feature of {kind} '{name}' emitted names secret {secret.name!r}, "
+                    "which this command did not resolve",
+                    entity_kind=kind,
+                    entity_name=name,
+                    hint="The owner's setup changed while this command was preparing. Run the command again.",
+                )
         supplied = self._target(ScopeTable.supplied)
         return compose_env(
             values=values,

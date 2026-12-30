@@ -10,8 +10,8 @@ import pytest
 from agentworks.artifacts.inspection import resolve_context
 from agentworks.db import SessionMode
 from agentworks.errors import NotFoundError, ValidationError
+from agentworks.secrets import SecretTarget
 from tests.artifacts._fixtures import group
-from tests.secret_target_support import authored_target
 
 if TYPE_CHECKING:
     from agentworks.db import Database
@@ -242,7 +242,7 @@ def test_session_inspection_uses_runtime_diamond_order(db: Database, unhandled: 
     db.insert_session("review", "workspace", "default", SessionMode.AGENT, agent_name="agent", socket_path="/socket")
     block = CapabilityConfig()
     owner = SetupInputs(
-        "session", "review", "session", {"shell": block}, authored_target(vm={}, agent={}, workspace={}, session={})
+        "session", "review", "session", {"shell": block}, SecretTarget(vm={}, agent={}, workspace={}, session={})
     )
     prepared = fixture.route().inputs
     record = SetupRecord(
@@ -509,7 +509,7 @@ def test_session_inspection_reuses_recorded_route_independently_of_current_vm_ro
     db.insert_session("review", "workspace", "default", SessionMode.AGENT, agent_name="agent", socket_path="/socket")
     block = CapabilityConfig()
     owner = SetupInputs(
-        "session", "review", "session", {"shell": block}, authored_target(vm={}, agent={}, workspace={}, session={})
+        "session", "review", "session", {"shell": block}, SecretTarget(vm={}, agent={}, workspace={}, session={})
     )
     record = SetupRecord(
         component="session",

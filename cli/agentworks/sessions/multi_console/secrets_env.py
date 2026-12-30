@@ -110,7 +110,7 @@ def _pane_secret_target(
     pane = _pane_scopes(db, registry, vm=vm, session=session, is_admin_pane=is_admin_pane)
     if pane is None:
         return None
-    target = pane.scopes.target(label=f"console-pane:{session.name}/{'admin' if is_admin_pane else 'agent'}")
+    target = pane.scopes.collection_target(label=f"console-pane:{session.name}/{'admin' if is_admin_pane else 'agent'}")
     # Before the check, since applying the pending changes may be what corrects an invalid value.
     warn_if_pending(db, registry, vm, workspace=pane.workspace, agent=pane.agent, admin=is_admin_pane)
     target.validate_context(
@@ -143,7 +143,7 @@ def _admin_only_secret_target(
     from agentworks.interpolation import context_values
     from agentworks.pending_changes import warn_if_pending
 
-    target = applied_scopes(db, registry, vm, admin=True).target(label=label)
+    target = applied_scopes(db, registry, vm, admin=True).collection_target(label=label)
     warn_if_pending(db, registry, vm, admin=True)
     target.validate_context(context_values(vm_name=vm.name, user=vm.admin_username))
     return target
