@@ -388,7 +388,6 @@ def create_session(
         require_vm_unchanged,
         workspace_fields,
     )
-    from agentworks.secrets import require_targets_resolved
     from agentworks.workspaces.manager import _guard_vm_status
 
     def require_plan_rows_current() -> None:
@@ -503,19 +502,12 @@ def create_session(
             # What features emitted is no declared layer, so the comparison above does not see it. It may now
             # name a secret no prompt asked for: refuse before either ephemeral is created, not when its
             # setup or the session composes.
-            emitting = graph.env_scopes.with_current_emission(
+            graph.env_scopes.with_current_emission(
                 db,
                 vm=vm.name,
                 workspace=None if plan.existing_ws is None else plan.existing_ws.name,
                 agent=None if plan.existing_agent is None else plan.existing_agent.name,
-            )
-            require_targets_resolved(
-                [emitting.collection_target()],
-                secret_values,
-                entity_kind="session",
-                entity_name=plan.name,
-                message=f"session '{plan.name}' now needs a secret this command did not resolve",
-            )
+            ).require_resolved(secret_values)
             for pending in (graph.pending_workspace, graph.pending_agent):
                 if pending is not None:
                     require_setup_secrets_resolved(db, vm, pending.setup_plan, secret_values)

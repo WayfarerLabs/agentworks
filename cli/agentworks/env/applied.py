@@ -140,7 +140,7 @@ class EnvScopes:
         A launch calls this under its lock set, before it composes: a reinit
         may have replaced an emission since the declared scopes were read,
         which no re-check of the declared layers sees. One that now names a
-        secret the command did not resolve is refused by :meth:`compose`.
+        secret the command did not resolve is refused by :meth:`require_resolved`.
         """
         from agentworks.feature_setup.state import read_feature_setup
 
@@ -173,9 +173,28 @@ class EnvScopes:
     def compose(self, values: Mapping[str, str], ctx: ResourceContext) -> dict[str, str]:
         """Render the environment from the secret ``values`` resolved for :meth:`collection_target`.
 
-        Refuses, naming the owner, an emitted entry whose secret is not among
-        them: the owner's features emitted it after the command collected its
-        secrets, which running the command again settles.
+        Refuses what :meth:`require_resolved` refuses.
+        """
+        self.require_resolved(values)
+        supplied = self._target(ScopeTable.supplied)
+        return compose_env(
+            values=values,
+            ctx=ctx,
+            vm=supplied.vm,
+            workspace=supplied.workspace,
+            admin=supplied.admin,
+            agent=supplied.agent,
+            session=supplied.session,
+        )
+
+    def require_resolved(self, values: Mapping[str, str]) -> None:
+        """Refuse, naming the owner, an emitted entry that wins and whose secret is not among ``values``.
+
+        The owner's features emitted it after the command collected its
+        secrets, which running the command again settles. A command that
+        resolves before it takes its lock set calls this under the set, on
+        :meth:`with_current_emission`, before its first change. It need not
+        check the declared entries, which are the ones it collected from.
         """
         for secret in self.handed_on():
             if secret.name not in values:
@@ -187,16 +206,6 @@ class EnvScopes:
                     entity_name=name,
                     hint="The owner's setup changed while this command was preparing. Run the command again.",
                 )
-        supplied = self._target(ScopeTable.supplied)
-        return compose_env(
-            values=values,
-            ctx=ctx,
-            vm=supplied.vm,
-            workspace=supplied.workspace,
-            admin=supplied.admin,
-            agent=supplied.agent,
-            session=supplied.session,
-        )
 
     def winners(self) -> Winners:
         """Each variable that reaches the launch, with its winning scope.

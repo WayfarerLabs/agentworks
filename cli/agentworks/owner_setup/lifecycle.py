@@ -39,9 +39,8 @@ from agentworks.harness_setup.inputs import SetupInputs
 from agentworks.harness_setup.state import read_native_setup, write_native_setup
 from agentworks.linux_users import managed_home
 from agentworks.owner_setup.outcomes import AppliedSetup, Redactor
-from agentworks.owner_setup.scope_env import setup_environment_target
 from agentworks.package_sources import PackageCapture
-from agentworks.secrets.orchestration import SecretTarget, require_targets_resolved
+from agentworks.secrets.orchestration import SecretTarget
 from agentworks.vms.sites import site_platform_name
 
 if TYPE_CHECKING:
@@ -257,7 +256,7 @@ def require_prepared_setup(
 def require_setup_secrets_resolved(
     db: Database, vm: VMRow, plan: OwnerSetupPlan | None, values: Mapping[str, str]
 ) -> None:
-    """Under the held lock set and before the first change, refuse a plan whose env now needs an unresolved secret.
+    """Under the held lock set and before the first change, refuse a secret the VM emits that was not resolved.
 
     For an agent's or a workspace's plan. The VM's record may have been
     rewritten since the plan was prepared, and setup composes with what it
@@ -269,14 +268,7 @@ def require_setup_secrets_resolved(
     if plan is None:
         return
     assert plan.scopes is not None  # a VM's own plans never come here
-    current = plan.scopes.with_current_emission(db, vm=vm.name)
-    require_targets_resolved(
-        [setup_environment_target(current.collection_target())],
-        values,
-        entity_kind=plan.kind,
-        entity_name=plan.name,
-        message=f"setup of {plan.kind} '{plan.name}' now needs a secret this command did not resolve",
-    )
+    plan.scopes.with_current_emission(db, vm=vm.name).require_resolved(values)
 
 
 def withdraw_outdated_emissions(
