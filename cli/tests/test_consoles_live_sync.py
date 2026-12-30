@@ -14,6 +14,7 @@ from __future__ import annotations
 import shlex
 from pathlib import Path
 from typing import TYPE_CHECKING
+from unittest.mock import Mock
 
 import pytest
 
@@ -551,6 +552,23 @@ def test_kill_session_windows_empty_is_noop(
     assert scripted_guest.commands == []
 
 
+def test_an_unexpected_window_cleanup_error_is_logged(
+    scripted_guest: _ScriptedGuest, monkeypatch: pytest.MonkeyPatch, captured_output: CapturedOutput
+) -> None:
+    from agentworks.sessions.multi_console import kill_session_windows
+
+    failure = RuntimeError("tmux answered nonsense")
+    monkeypatch.setattr(
+        "agentworks.sessions.multi_console._console_tmux_presence", lambda *a: (_ for _ in ()).throw(failure)
+    )
+    log = Mock()
+
+    kill_session_windows(scripted_guest.admin(), pairs=[("con", "s")], log=log)
+
+    log.exception.assert_called_once_with(failure)
+    assert captured_output.warnings
+
+
 def test_kill_session_windows_groups_by_console(
     scripted_guest: _ScriptedGuest,
 ) -> None:
@@ -639,7 +657,7 @@ def test_delete_session_kills_console_windows(
 
     captured: list[list[tuple[str, str]]] = []
 
-    def spy(_admin: object, *, pairs: list[tuple[str, str]]) -> None:
+    def spy(_admin: object, *, pairs: list[tuple[str, str]], log: object) -> None:
         captured.append(pairs)
 
     monkeypatch.setattr("agentworks.sessions.multi_console.kill_session_windows", spy)
@@ -668,7 +686,7 @@ def test_delete_session_skips_kill_when_no_member_consoles(
 
     called = False
 
-    def spy(_admin: object, *, pairs: list[tuple[str, str]]) -> None:
+    def spy(_admin: object, *, pairs: list[tuple[str, str]], log: object) -> None:
         nonlocal called
         called = True
 
@@ -1123,7 +1141,7 @@ def test_delete_workspace_kills_console_windows(
 
     captured: list[list[tuple[str, str]]] = []
 
-    def spy(_admin: object, *, pairs: list[tuple[str, str]]) -> None:
+    def spy(_admin: object, *, pairs: list[tuple[str, str]], log: object) -> None:
         captured.append(pairs)
 
     monkeypatch.setattr("agentworks.sessions.multi_console.kill_session_windows", spy)
@@ -1187,7 +1205,7 @@ def test_delete_agent_kills_console_windows(
 
     captured: list[list[tuple[str, str]]] = []
 
-    def spy(_admin: object, *, pairs: list[tuple[str, str]]) -> None:
+    def spy(_admin: object, *, pairs: list[tuple[str, str]], log: object) -> None:
         captured.append(pairs)
 
     monkeypatch.setattr("agentworks.sessions.multi_console.kill_session_windows", spy)

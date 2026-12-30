@@ -1,6 +1,5 @@
 """Parent deletion ignores native applied-state records while excluding concurrent setup."""
 
-from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import Mock
 
@@ -81,7 +80,6 @@ def deletion(db, tmp_path, monkeypatch):
     class Logger:
         closed = False
         display_path = "fixture.log"
-        path = Path("fixture.log")
         redactions: tuple[str, ...] = ()
 
         def __init__(self, *a, **k):

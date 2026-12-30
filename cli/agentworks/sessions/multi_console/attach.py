@@ -53,6 +53,7 @@ if TYPE_CHECKING:
     from agentworks.secrets.policy import TtyInteractionPolicy
     from agentworks.secrets.resolver import Resolver
     from agentworks.sessions.manager import SessionTmuxServer
+    from agentworks.vms.initializer.steps import InitLog
     from agentworks.vms.nodes import LiveVMNode
 
     from ._access import ConsoleAccess
@@ -357,6 +358,7 @@ def kill_session_windows(
     admin: VMAccess,
     *,
     pairs: list[tuple[str, str]],
+    log: InitLog | None = None,
 ) -> None:
     """Best-effort: kill each ``(console_name, session_name)`` window in live tmux, on the admin's access.
 
@@ -369,8 +371,8 @@ def kill_session_windows(
     killed it manually) doesn't fail the cleanup.
 
     AgentworksError propagates, a request that does not complete included;
-    other surprises are warned and swallowed because the DB has already
-    settled by the time we reach here.
+    other surprises are warned, written to ``log`` when the caller keeps one,
+    and swallowed because the DB has already settled by the time we reach here.
     """
     from agentworks.sessions.tmux import access_run_command
 
@@ -400,6 +402,8 @@ def kill_session_windows(
         affected = sorted({c for c, _ in pairs})
         recovery = "; ".join(f"agw console restart {shlex.quote(c)}" for c in affected)
         output.warn(f"live console window cleanup failed: {exc}. Stale windows may persist; rebuild with: {recovery}")
+        if log is not None:
+            log.exception(exc)
 
 
 @contextlib.contextmanager

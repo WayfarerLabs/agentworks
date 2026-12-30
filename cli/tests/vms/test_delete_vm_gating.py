@@ -198,7 +198,7 @@ def _bind_before_corrupt_inventory(db: Database, config: Config, monkeypatch: py
     monkeypatch.setattr("agentworks.vms.manager.power._live_vm_boundary", lambda *args, **kwargs: bound)
 
 
-def test_delete_removes_only_its_own_vms_logs(
+def test_delete_leaves_the_vms_logs_beside_its_own(
     db: Database,
     tmp_path: Path,
     make_config,  # noqa: ANN001
@@ -209,17 +209,15 @@ def test_delete_removes_only_its_own_vms_logs(
 
     monkeypatch.setattr(oplog, "LOG_DIR", tmp_path / "logs")
     _seed(db)
-    own, other = oplog.OperationLogFile("dvm", "vm-create"), oplog.OperationLogFile("dvm-2", "vm-create")
-    own.close()
-    other.close()
+    created = oplog.OperationLogFile("dvm", "vm-create")
+    created.close()
     _fake_backend(monkeypatch)
 
     vm_manager.delete_vm(db, make_config(), "dvm", force=True, interaction=TtyInteractionPolicy.REFUSE)
 
-    assert not own.path.exists()
-    assert other.path.exists()
-    [kept] = oplog.vm_logs("dvm")
-    assert kept.name.endswith("-vm-delete.log")
+    assert db.get_vm("dvm") is None
+    assert oplog.vm_logs("dvm", stem="vm-create") == [created.path]
+    assert len(oplog.vm_logs("dvm", stem="vm-delete")) == 1
 
 
 @pytest.mark.parametrize("force", [False, True])
@@ -255,6 +253,34 @@ def test_a_failed_backend_delete_is_in_the_delete_log_without_its_secrets(
     text = kept.read_text(encoding="utf-8")
     assert "ExternalError" in text
     assert "hunter2-token" not in text
+
+
+def test_a_failed_vm_still_names_its_create_log_after_a_failed_delete(
+    db: Database,
+    tmp_path: Path,
+    make_config,  # noqa: ANN001
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from agentworks.db import ProvisioningStatus
+    from agentworks.execution import oplog
+
+    monkeypatch.setattr(oplog, "LOG_DIR", tmp_path / "logs")
+    _seed(db)
+    db.update_vm_provisioning_status("dvm", ProvisioningStatus.FAILED)
+    oplog.LOG_DIR.mkdir()
+    created = oplog.LOG_DIR / "dvm-20260101T090000Z-vm-create.log"
+    created.write_text("")
+    monkeypatch.setattr(vm_manager, "_tailscale_logout", lambda *a, **k: None)
+    _failing_backend_delete(monkeypatch, _fake_backend(monkeypatch))
+    with pytest.raises(AuthorizationError):
+        vm_manager.delete_vm(db, make_config(), "dvm", yes=True, interaction=TtyInteractionPolicy.REFUSE)
+    assert oplog.vm_logs("dvm")[0] != created
+
+    vm = db.get_vm("dvm")
+    assert vm is not None
+    with pytest.raises(StateError) as refused:
+        vm_manager._guard_incomplete_vm(vm)
+    assert created.name in str(refused.value)
 
 
 def test_delete_removes_only_its_workspace_artifacts(

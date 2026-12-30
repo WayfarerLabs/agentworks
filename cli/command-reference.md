@@ -1038,8 +1038,9 @@ children, and removes the row and the host-key record whatever kept the backend 
 completing; it then warns with those identifiers and reports that the backend was not deleted. An
 operator abort keeps the row either way.
 
-A delete that removes the row also removes the VM's older operation logs and keeps its own, which
-`agw vm logs <name>` still shows once the VM is gone.
+A VM's operation logs, the delete's own included, stay on the workstation once the VM is gone.
+`agw vm logs <name>` still shows them, and a VM later created with the same name lists them with its
+own.
 
 Once the site binds, delete logs the VM's node out of the tailnet through the platform's own
 channel, then deletes the backend VM; it does not stop individual workloads first, since deleting

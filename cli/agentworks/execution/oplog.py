@@ -81,8 +81,9 @@ def vm_logs(vm_name: str, *, stem: str | None = None) -> list[Path]:
     ``<vm_name>-<timestamp>-<pid>-<suffix>-<stem>.log``, or
     ``<vm_name>-<timestamp>-<stem>.log`` as earlier releases named it, so VM
     ``dev`` never claims VM ``dev-2``'s logs, and only when it is a file
-    or a link, which ``vm delete`` can unlink, never a directory so named. A
-    missing directory has none.
+    or a link, never a directory so named. They stay when the VM is deleted,
+    so a VM given the name again has the earlier one's too. A missing
+    directory has none.
     """
     if not LOG_DIR.is_dir():
         return []

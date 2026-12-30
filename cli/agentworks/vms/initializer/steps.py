@@ -32,7 +32,6 @@ from .phase_a import OperationLog
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Sequence
-    from pathlib import Path
 
     from agentworks.execution.access import VMAccess
     from agentworks.execution.files import Files
@@ -59,8 +58,8 @@ class InitLog(OperationLog, Protocol):
     """The operation log ``vms.manager.operation_log`` gives a command (``OperationLogFile`` satisfies it).
 
     Steps write it; native setup reads its redactions
-    (``owner_setup.lifecycle.SetupLog``), the outcome counts its warnings,
-    and a VM delete keeps the file at its ``path``.
+    (``owner_setup.lifecycle.SetupLog``), and the outcome counts its
+    warnings.
     """
 
     def warning(self, msg: str) -> None: ...
@@ -68,9 +67,6 @@ class InitLog(OperationLog, Protocol):
     def exception(self, error: BaseException) -> None: ...
 
     def sanitize(self, text: str) -> str: ...
-
-    @property
-    def path(self) -> Path: ...
 
     @property
     def redactions(self) -> tuple[str, ...]: ...

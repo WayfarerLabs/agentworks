@@ -483,7 +483,7 @@ def delete_agent(
             if console_pairs:
                 from agentworks.sessions.multi_console import kill_session_windows
 
-                kill_session_windows(admin, pairs=console_pairs)
+                kill_session_windows(admin, pairs=console_pairs, log=log)
 
         # Remove from all workspace groups
         from agentworks.agents.grants import remove_from_workspace_group

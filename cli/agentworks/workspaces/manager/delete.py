@@ -296,7 +296,7 @@ def delete_workspace(
         if admin is not None and console_pairs:
             from agentworks.sessions.multi_console import kill_session_windows
 
-            kill_session_windows(admin, pairs=console_pairs)
+            kill_session_windows(admin, pairs=console_pairs, log=log)
 
         # Revoke agent workspace grants (agents are VM-scoped, not deleted with
         # workspaces), then remove the workspace from the VM. A removal that

@@ -229,8 +229,8 @@ def delete_vm(
     identifiers. ``UserAbort`` always propagates and keeps the row.
 
     A confirmed delete keeps an operation log, failures it carries on past
-    included. One that removes the row removes the VM's other logs and
-    leaves its own, which ``vm logs`` still finds by the VM's name.
+    included. The VM's logs all stay, and ``vm logs`` still finds them by
+    its name.
     """
     from agentworks.native_locks import probe_locks
     from agentworks.native_locks.rows import vm_exclusive
@@ -299,8 +299,7 @@ def _delete_confirmed_vm(
     """:func:`delete_vm` from the binding on, for the ``vm`` and ``children`` counts the confirmation showed.
 
     ``logger`` is the delete's own log. It opens before the binding, so it
-    holds whatever kept the delete from starting, and it stays when the VM's
-    other logs go.
+    holds whatever kept the delete from starting.
     """
     import agentworks.vms.manager as _mgr
     from agentworks.recheck import require_unchanged, require_vm_unchanged
@@ -400,15 +399,6 @@ def _delete_confirmed_vm(
         if vm.tailscale_host and not_logged_out is not None:
             _warn_not_logged_out(vm, not_logged_out)
             logger.warning(f"Tailscale logout was not confirmed: {not_logged_out}")
-
-        # The VM's other logs go; this delete's own stays as the record of it.
-        from agentworks.execution import oplog
-
-        vm_logs = [log for log in oplog.vm_logs(name) if log != logger.path]
-        for log in vm_logs:
-            log.unlink(missing_ok=True)
-        if vm_logs:
-            output.info(f"Cleaned up {len(vm_logs)} log(s)")
 
         for workspace in db.list_workspaces(vm_name=name):
             # Check the character grammar directly. validate_name's creation-time
