@@ -183,12 +183,14 @@ feature's setup is an imperative effect, whose undo is a different action and ge
 - A setup failure names its entry as `<kind>/<name>`, since a feature and an integration may share a
   name.
 - A facet's return value can carry env and hints for its scope. Emitted env is stored in the
-  feature's record and composed one step below the authored env of the same scope, only where values
-  are rendered and in `agw env show`. The secrets it names are collected apart from the authored
-  tables, which alone feed declaration hashes, so emitting never makes an owner read as stale.
-  Emitted hints are stored in the same record and joined to the owner's captured artifact inputs
-  with the feature as producer, so harness integrations handle them as declared hints; a declared
-  hint of the same name wins.
+  feature's record and composed one step below the authored env of the same scope. It counts
+  wherever a command works out what a shell or session gets: collecting secrets, rendering values,
+  `agw env show`, and a session's record of its launch. Declaration hashes read the authored tables
+  alone, so emitting never makes an owner's setup evidence stale. A changed emission does make a
+  running session stale ([ADR 0030](0030-operations-compose-env-from-applied-records.md)). Emitted
+  hints are stored in the same record and joined to the owner's captured artifact inputs with the
+  feature as producer, so harness integrations handle them as declared hints; a declared hint of the
+  same name wins.
 - The session facet runs before every launch of a session that activates the feature, keeps no
   record and has no retirement, because its contract forbids effects that need cleanup. Its emission
   lasts for that launch, and its failure refuses the launch.
