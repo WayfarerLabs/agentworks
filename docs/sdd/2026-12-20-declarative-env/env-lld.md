@@ -338,8 +338,9 @@ Its storage is the owner's feature setup record (`feature_setup/state.py`), as i
   (`interpolation.escape_literal`), which `render_template` turns back into exactly the value. A
   `SecretEnvEntry`'s is the secret arm, as a declaration's is (`env.entry.emitted_entry`). So
   `effective_env`, `render_plaintext`, `env_reference` and the codec need no second case.
-- Precedence is `ScopeTable.supplied`, which lays the declared entries over the emitted ones, under
-  the unchanged ladder.
+- Precedence is decided in one place, `ladder_winners` (`env/merge.py`): in each scope the declared
+  entries lie over the emitted ones, under the unchanged ladder. Launches use it through `winners`,
+  and `setup_environment` uses it with what the owner's features have emitted so far.
 - `with_current_emission` reads the named owners' feature setup records in one `db.snapshot()` and
   returns the scopes with each owner's emission. `applied_scopes` calls it for every owner that is
   not in `applying`, so an owner being applied never takes its earlier emission. A record that

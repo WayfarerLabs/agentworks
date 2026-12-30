@@ -19,7 +19,8 @@ from agentworks import output
 from agentworks.env.applied import EnvScopes, ScopeTable, applied_scopes, planned_table
 from agentworks.env.identity import ResourceContext, per_context_identity_env
 from agentworks.env.inspection import compare_env
-from agentworks.env.record import LADDER, EnvScope, UnsupportedEnvVersionError, read_env
+from agentworks.env.merge import LADDER, EnvScope
+from agentworks.env.record import UnsupportedEnvVersionError, read_env
 from agentworks.env.render import render_plaintext
 from agentworks.env.view import EnvView, ResolvedEnvRow, RowMark, ScopeStatus, print_scopes, print_table
 from agentworks.errors import StateError, ValidationError

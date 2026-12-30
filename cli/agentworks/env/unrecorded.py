@@ -18,7 +18,7 @@ from agentworks.errors import ConfigError, NotFoundError
 if TYPE_CHECKING:
     from agentworks.db import Database
     from agentworks.env.applied import DeclaresEnv
-    from agentworks.env.record import EnvScope
+    from agentworks.env.merge import EnvScope
     from agentworks.resources.inheritance import LayeredResolution
     from agentworks.resources.registry import Registry
 

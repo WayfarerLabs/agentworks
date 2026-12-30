@@ -1,25 +1,39 @@
-"""Scope merge for env entries.
+"""Which entry wins each variable, among the scopes of one launch or setup.
 
-Implements the scope precedence ladder:
+The precedence ladder:
 
     session > (agent | admin) > workspace > vm
 
+Within one scope, what is declared beats what the scope's features emitted.
 Exactly one of admin / agent applies to any given shell because a shell runs
-as one Linux user. The caller decides which by passing the appropriate
-argument as non-None; passing both is a programmer error.
-
-Env that features emitted sits below the authored env of its own scope, so a
-caller overlays the two within each scope before the merge.
+as one Linux user.
 """
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Literal
 
 if TYPE_CHECKING:
-    from collections.abc import Collection
+    from collections.abc import Collection, Mapping
 
     from agentworks.env.entry import EnvEntry
+
+type EnvScope = Literal["vm", "workspace", "admin", "agent", "session"]
+"""A component's name and a position on the precedence ladder alike."""
+
+LADDER: tuple[EnvScope, ...] = ("vm", "workspace", "admin", "agent", "session")
+"""The scopes from the most general to the most specific, whose variables override the rest."""
+
+
+def ladder_winners[V](
+    declared: Mapping[EnvScope, Mapping[str, V]], emitted: Mapping[EnvScope, Mapping[str, V]]
+) -> dict[str, tuple[EnvScope, V]]:
+    """The entry that wins each variable, with its scope: the one place that decides precedence."""
+    winners: dict[str, tuple[EnvScope, V]] = {}
+    for scope in LADDER:
+        table = {**emitted.get(scope, {}), **declared.get(scope, {})}
+        winners.update((key, (scope, entry)) for key, entry in table.items())
+    return winners
 
 
 def effective_env(
@@ -31,29 +45,23 @@ def effective_env(
     session: dict[str, EnvEntry] | None = None,
     identity_keys: Collection[str] = (),
 ) -> dict[str, EnvEntry]:
-    """Merge env dicts low-to-high, returning the effective per-key map.
+    """The effective per-key map of declared env dicts.
 
     A shell runs as exactly one Linux user, so exactly one of ``admin`` /
     ``agent`` must be non-None per call. Passing both is a programmer error
     (the caller should know which mode the shell belongs to).
 
-    Empty / None scopes contribute nothing. Later scopes overwrite earlier
-    scopes on key collision; entries appearing only at one scope pass through.
     ``identity_keys`` discards authored entries overwritten by managed identity,
     before either plaintext rendering or secret collection can inspect them.
     """
     if admin is not None and agent is not None:
         raise ValueError("effective_env: pass exactly one of admin / agent, not both")
 
-    merged: dict[str, EnvEntry] = dict(vm)
-    if workspace:
-        merged.update(workspace)
-    if agent:
-        merged.update(agent)
-    elif admin:
-        merged.update(admin)
-    if session:
-        merged.update(session)
-    for key in identity_keys:
-        merged.pop(key, None)
-    return merged
+    declared: dict[EnvScope, dict[str, EnvEntry]] = {
+        "vm": vm,
+        "workspace": workspace or {},
+        "admin": admin or {},
+        "agent": agent or {},
+        "session": session or {},
+    }
+    return {key: entry for key, (_, entry) in ladder_winners(declared, {}).items() if key not in identity_keys}

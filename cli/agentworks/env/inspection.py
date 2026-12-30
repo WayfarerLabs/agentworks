@@ -40,7 +40,8 @@ if TYPE_CHECKING:
         WorkspaceRow,
     )
     from agentworks.env.entry import EnvEntry
-    from agentworks.env.record import EnvRecord, EnvReference, EnvScope, RecordedVar, Winners
+    from agentworks.env.merge import EnvScope
+    from agentworks.env.record import EnvRecord, EnvReference, RecordedVar, Winners
     from agentworks.machine_output import JsonObject
     from agentworks.resources.registry import Registry
 

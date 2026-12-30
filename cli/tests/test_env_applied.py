@@ -17,7 +17,7 @@ from tests.env_support import DECLARED, MANIFESTS, Fleet, put_workspace_spec, re
 
 if TYPE_CHECKING:
     from agentworks.db import Database
-    from agentworks.env.record import EnvScope
+    from agentworks.env.merge import EnvScope
     from agentworks.resources.registry import Registry
     from tests.conftest import CapturedOutput
 

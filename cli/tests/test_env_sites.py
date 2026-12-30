@@ -37,7 +37,8 @@ if TYPE_CHECKING:
     from collections.abc import Callable, Mapping
 
     from agentworks.config import Config
-    from agentworks.env.record import EnvScope, RecordedVar
+    from agentworks.env.merge import EnvScope
+    from agentworks.env.record import RecordedVar
     from agentworks.harness_setup.inputs import SetupInputs
 
 # What a site gave: a composed environment, or the tables its setup or artifact inputs carry, by owner.

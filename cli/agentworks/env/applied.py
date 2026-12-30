@@ -14,20 +14,23 @@ from dataclasses import dataclass, field, replace
 from typing import TYPE_CHECKING, Protocol
 
 from agentworks.env.compose import compose_env
-from agentworks.env.record import LADDER, EnvRecord, RecordedVar, emitted_var, read_env
+from agentworks.env.identity import managed_identity_keys
+from agentworks.env.merge import LADDER, ladder_winners
+from agentworks.env.record import EnvRecord, RecordedVar, emitted_var, read_env
 from agentworks.errors import StateConflictError
 from agentworks.secrets.base import HandedOnSecretDecl
 from agentworks.secrets.orchestration import SecretTarget
 from agentworks.value_provenance import declaring_layer
 
 if TYPE_CHECKING:
-    from collections.abc import Callable, Collection, Mapping
+    from collections.abc import Collection, Mapping
 
     from agentworks.db import AgentRow, Database, SessionRow, VMRow, WorkspaceRow
     from agentworks.db.instance_state import InstanceKind
     from agentworks.env.entry import EnvEntry
     from agentworks.env.identity import ResourceContext
-    from agentworks.env.record import EnvScope, Winners
+    from agentworks.env.merge import EnvScope
+    from agentworks.env.record import Winners
     from agentworks.feature_setup.model import FeatureComponent, FeatureSetupState
     from agentworks.resources.inheritance import LayeredResolution
     from agentworks.resources.registry import Registry
@@ -62,10 +65,6 @@ class ScopeTable:
     def env(self) -> dict[str, EnvEntry]:
         """The declared table as composition takes it."""
         return {key: var.entry for key, var in self.entries.items()}
-
-    def supplied(self) -> dict[str, RecordedVar]:
-        """What the scope supplies to a launch: its declared entries, laid over those its features emitted."""
-        return {**self.emitted, **self.entries}
 
 
 def planned_table(resolution: LayeredResolution[DeclaresEnv]) -> ScopeTable:
@@ -112,7 +111,19 @@ class EnvScopes:
         emitted value shadows is collected all the same, so it is resolved
         whether or not the emission still stands when the command composes.
         """
-        return replace(self._target(lambda table: table.entries, label=label), handed_on=self.handed_on())
+
+        def env(table: ScopeTable | None) -> dict[str, EnvEntry] | None:
+            return None if table is None else table.env()
+
+        return SecretTarget(
+            vm=self.vm.env(),
+            workspace=env(self.workspace),
+            admin=env(self.admin),
+            agent=env(self.agent),
+            session=env(self.session),
+            handed_on=self.handed_on(),
+            label=label,
+        )
 
     def handed_on(self) -> tuple[HandedOnSecretDecl, ...]:
         """The secret each emitted entry that wins names, each as the declaration to use when nothing declares it."""
@@ -200,28 +211,13 @@ class EnvScopes:
 
         A key that managed identity replaces in this context wins nowhere.
         """
-        highest: dict[str, tuple[EnvScope, RecordedVar]] = {}
-        for scope in LADDER:
-            if (table := self._table(scope)) is not None:
-                highest.update((key, (scope, var)) for key, var in table.supplied().items())
-        return {key: highest[key] for key in self._target(ScopeTable.supplied).effective_env()}
-
-    def _target(
-        self, view: Callable[[ScopeTable], Mapping[str, RecordedVar]], *, label: str | None = None
-    ) -> SecretTarget:
-        """Each scope's entries as ``view`` gives them, a scope this launch does not have as ``None``."""
-
-        def env(table: ScopeTable | None) -> dict[str, EnvEntry] | None:
-            return None if table is None else {key: var.entry for key, var in view(table).items()}
-
-        return SecretTarget(
-            vm=env(self.vm) or {},
-            workspace=env(self.workspace),
-            admin=env(self.admin),
-            agent=env(self.agent),
-            session=env(self.session),
-            label=label,
+        tables = {scope: table for scope in LADDER if (table := self._table(scope)) is not None}
+        identity = managed_identity_keys(workspace=self.workspace is not None, session=self.session is not None)
+        winners = ladder_winners(
+            {scope: table.entries for scope, table in tables.items()},
+            {scope: table.emitted for scope, table in tables.items()},
         )
+        return {key: winner for key, winner in winners.items() if key not in identity}
 
     def _table(self, scope: EnvScope) -> ScopeTable | None:
         table: ScopeTable | None = getattr(self, scope)

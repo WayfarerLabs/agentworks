@@ -7,7 +7,7 @@ from typing import TYPE_CHECKING
 from agentworks.env.compose import compose_env
 from agentworks.env.entry import emitted_entry
 from agentworks.env.identity import agentworks_identity_env
-from agentworks.env.merge import effective_env
+from agentworks.env.merge import ladder_winners
 from agentworks.secrets.orchestration import SecretTarget
 
 if TYPE_CHECKING:
@@ -15,7 +15,8 @@ if TYPE_CHECKING:
 
     from agentworks.env.entry import EnvEntry
     from agentworks.env.identity import ResourceContext
-    from agentworks.feature_setup.model import EmittedByComponent, FeatureComponent
+    from agentworks.env.merge import EnvScope
+    from agentworks.feature_setup.model import EmittedByComponent
 
 
 def setup_environment_target(target: SecretTarget) -> SecretTarget:
@@ -45,21 +46,18 @@ def setup_environment(
     def authored(scope: dict[str, EnvEntry] | None) -> dict[str, EnvEntry]:
         return {key: entry for key, entry in (scope or {}).items() if not key.startswith("AGENTWORKS_")}
 
-    def layer(component: FeatureComponent, scope: dict[str, EnvEntry] | None) -> dict[str, EnvEntry] | None:
-        """A component's authored env over what its features emitted, or ``None`` when setup has neither."""
-        if scope is None and component not in emitted:
-            return None
-        below = {key: emitted_entry(value) for key, value in emitted.get(component, {}).items()}
-        return {**below, **authored(scope)}
-
-    winners = effective_env(
-        vm=layer("vm", target.vm) or {},
-        workspace=layer("workspace", target.workspace),
-        admin=layer("admin", target.admin),
-        agent=layer("agent", target.agent),
-        session=authored(target.session),
+    declared: dict[EnvScope, dict[str, EnvEntry]] = {
+        "vm": authored(target.vm),
+        "workspace": authored(target.workspace),
+        "admin": authored(target.admin),
+        "agent": authored(target.agent),
+        "session": authored(target.session),
+    }
+    winners = ladder_winners(
+        declared,
+        {component: {key: emitted_entry(value) for key, value in env.items()} for component, env in emitted.items()},
     )
-    merged = compose_env(winners, values=values, ctx=context)
+    merged = compose_env({key: entry for key, (_, entry) in winners.items()}, values=values, ctx=context)
     return {
         **{name: value for name, value in merged.items() if not name.startswith("AGENTWORKS_")},
         **agentworks_identity_env(context),

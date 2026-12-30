@@ -30,7 +30,7 @@ if TYPE_CHECKING:
     from agentworks.artifacts.routing import ArtifactOwnerView
     from agentworks.db import AgentRow, Database, SessionRow, VMRow, WorkspaceRow
     from agentworks.db.instance_state import InstanceKind
-    from agentworks.env.record import EnvScope
+    from agentworks.env.merge import EnvScope
     from agentworks.harness_setup.model import NativeClaim
     from agentworks.machine_output import JsonObject
     from agentworks.resources.registry import Registry

@@ -113,20 +113,15 @@ class SecretTarget:
         the corresponding invocation context. Its managed identity keys cannot
         contribute authored plaintext or secret references.
         """
-        from agentworks.env.identity import SESSION_IDENTITY_KEYS, WORKSPACE_IDENTITY_KEYS
+        from agentworks.env.identity import managed_identity_keys
 
-        identity_keys = set[str]()
-        if self.workspace is not None:
-            identity_keys.update(WORKSPACE_IDENTITY_KEYS)
-        if self.session is not None:
-            identity_keys.update(SESSION_IDENTITY_KEYS)
         return effective_env(
             vm=self.vm,
             workspace=self.workspace,
             admin=self.admin,
             agent=self.agent,
             session=self.session,
-            identity_keys=identity_keys,
+            identity_keys=managed_identity_keys(workspace=self.workspace is not None, session=self.session is not None),
         )
 
     def authored_secrets(self) -> dict[str, str]:

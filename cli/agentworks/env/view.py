@@ -8,12 +8,12 @@ from typing import TYPE_CHECKING, Literal
 
 from agentworks import output
 from agentworks.applied_set import SetComparison, apply_remedy
-from agentworks.env.record import LADDER
+from agentworks.env.merge import LADDER
 from agentworks.terminal import TERMINAL_UNSAFE_CATEGORIES
 
 if TYPE_CHECKING:
     from agentworks.db.instance_state import InstanceKind
-    from agentworks.env.record import EnvScope
+    from agentworks.env.merge import EnvScope
 
 # Source scopes appear in this fixed order in the rendered output (most
 # general to most specific), matching the scope precedence ladder. The

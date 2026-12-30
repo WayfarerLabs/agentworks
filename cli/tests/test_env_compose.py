@@ -15,7 +15,7 @@ from tests.env_support import recorded
 
 if TYPE_CHECKING:
     from agentworks.env.entry import EmittedValue
-    from agentworks.env.record import EnvScope
+    from agentworks.env.merge import EnvScope
 
 
 def _ctx(**overrides: object) -> ResourceContext:

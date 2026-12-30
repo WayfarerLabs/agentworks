@@ -30,7 +30,7 @@ if TYPE_CHECKING:
 
     from agentworks.config import Config
     from agentworks.db.instance_state import InstanceKind
-    from agentworks.env.record import EnvScope
+    from agentworks.env.merge import EnvScope
     from tests.conftest import CapturedOutput
 
 NEW_AGENT = {key: SCOPES["agent"][key] for key in ("SHARED", "HOME_TOOL")}

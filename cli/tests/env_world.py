@@ -30,7 +30,8 @@ if TYPE_CHECKING:
     from agentworks.config import Config
     from agentworks.db import AppliedStateSlice, Database
     from agentworks.db.instance_state import InstanceKind
-    from agentworks.env.record import EnvScope, RecordedVar
+    from agentworks.env.merge import EnvScope
+    from agentworks.env.record import RecordedVar
     from agentworks.resources.registry import Registry
     from tests.vm_access_support import AccessRecorder
 

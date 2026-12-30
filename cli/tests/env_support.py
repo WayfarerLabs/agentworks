@@ -21,7 +21,7 @@ if TYPE_CHECKING:
     from agentworks.db import AgentRow, Database, SessionRow, VMRow, WorkspaceRow
     from agentworks.db.instance_state import InstanceKind
     from agentworks.env.entry import EmittedValue
-    from agentworks.env.record import EnvScope
+    from agentworks.env.merge import EnvScope
     from agentworks.owner_setup.lifecycle import OwnerSetupPlan
     from agentworks.resources.registry import Registry
     from agentworks.workspaces.templates import ResolvedTemplate

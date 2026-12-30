@@ -22,6 +22,7 @@ from pydantic import TypeAdapter
 from agentworks.applied_set import apply_remedy
 from agentworks.db import AppliedStateKey, AppliedStateSlice, VersionedPayload
 from agentworks.env.entry import EmittedValue, EnvEntry, EnvVarName, emitted_entry
+from agentworks.env.merge import LADDER
 from agentworks.errors import StateError
 
 if TYPE_CHECKING:
@@ -29,12 +30,7 @@ if TYPE_CHECKING:
 
     from agentworks.db import Database
     from agentworks.db.instance_state import InstanceKind, JsonObject, JsonValue
-
-type EnvScope = Literal["vm", "workspace", "admin", "agent", "session"]
-"""A component's name and a position on the precedence ladder alike."""
-
-LADDER: tuple[EnvScope, ...] = ("vm", "workspace", "admin", "agent", "session")
-"""The scopes from the most general to the most specific, whose variables override the rest."""
+    from agentworks.env.merge import EnvScope
 
 _VERSION = 1
 _FEATURE = "feature"
