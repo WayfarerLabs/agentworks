@@ -30,6 +30,7 @@ from agentworks.sessions import manager
 from agentworks.sessions.templates import ResolvedSessionTemplate
 from tests.conftest import stub_build_registry
 from tests.native_setup_fixtures import LocalFixtureAccount
+from tests.secret_target_support import authored_target
 from tests.sessions.test_create_start_restart_orchestrated import _restart_fixture, _route_guests
 
 # Every access a command builds is the recording fake: these tests run no ssh.
@@ -751,7 +752,6 @@ def test_unknown_passthrough_restart_records_missing_delivery_and_retires_old_fi
     from agentworks.harness_setup.model import NativeSetupState, SetupRecord
     from agentworks.harness_setup.state import write_native_setup
     from agentworks.schema import CapabilityConfig
-    from agentworks.secrets.orchestration import SecretTarget
     from agentworks.vms.templates import ResolvedVMTemplate
     from tests.conftest import _StubRegistry
 
@@ -765,7 +765,7 @@ def test_unknown_passthrough_restart_records_missing_delivery_and_retires_old_fi
     capture = capture_owner(registry, "vm", "vm1", "vm", template.artifacts)
     write_capture(lifecycle.db, "vm", "vm1", "vm", capture, operation="fixture")
     item = next(capture.inputs.items())
-    owner = SetupInputs("vm", "vm1", "vm", template.harness_integrations, SecretTarget(vm={}), template.artifacts)
+    owner = SetupInputs("vm", "vm1", "vm", template.harness_integrations, authored_target(vm={}), template.artifacts)
     record = SetupRecord(
         component="vm",
         integration="shell",

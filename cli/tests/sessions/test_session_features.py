@@ -614,3 +614,115 @@ def test_a_spec_with_a_bad_feature_field_is_refused_under_that_features_path(db:
     # The path locates the field for an operator with several features: the map, then the feature.
     assert "features.double" in str(refused.value)
     assert db.instance_state.get_desired_overlay("session", "s1") is None
+
+
+# -- env that names a secret --------------------------------------------------
+
+
+def _vm_emits(db: Database, secret: str) -> None:
+    from agentworks.env.entry import SecretEnvEntry
+    from agentworks.feature_setup.model import FeatureRecord, FeatureSetupState
+    from agentworks.feature_setup.state import write_feature_setup
+
+    record = FeatureRecord(
+        component="vm",
+        feature="double",
+        config={},
+        complete=True,
+        emitted_env={"FROM_VM": SecretEnvEntry(secret=secret)},
+    )
+    write_feature_setup(db, "vm", "box", FeatureSetupState(records=(record,)), operation="fixture")
+
+
+def _launch_session(db: Database, launch: Any, config: Any, operation: str) -> None:
+    options: dict[str, Any] = {"interaction": TtyInteractionPolicy.REFUSE}
+    if operation == "create":
+        session_manager.create_session(db, config, name="s1", workspace="ws1", admin=True, **options)
+    else:
+        session_manager.restart_session(db, config, name="s1", yes=True, **options)
+
+
+@pytest.mark.parametrize("operation", ["create", "restart"])
+def test_a_launch_receives_the_current_value_of_a_secret_an_owner_or_its_own_feature_names(
+    db: Database, launch: Any, monkeypatch: pytest.MonkeyPatch, operation: str
+) -> None:
+    monkeypatch.setenv("AW_SECRET_HANDED_ON", "handed-on-private")
+    _vm_emits(db, "handed-on")
+    naming = {"token": "feature-token", "emit_secrets": {"OWN": "feature-token", "AUTHORED": "feature-token"}}
+    config = launch.config({"double": naming, "second": {}})
+    if operation == "restart":
+        launch.running_session()
+
+    _launch_session(db, launch, config, operation)
+
+    assert (launch.pane_env["FROM_VM"], launch.pane_env["OWN"]) == ("handed-on-private", "token-private")
+    assert launch.pane_env["AUTHORED"] == "session"
+    second = _invocations()[-1]
+    assert (second.environment["OWN"], second.secrets) == ("token-private", {})
+    owners = (("vm", "box"), ("session", "s1"))
+    stored = "".join(
+        str(item.payload.value)
+        for kind, name in owners
+        for item in db.instance_state.get_applied_slices(kind, name)  # type: ignore[arg-type]
+    )
+    assert "handed-on-private" not in stored and "token-private" not in stored
+
+
+@pytest.mark.parametrize("operation", ["create", "restart"])
+def test_a_launch_whose_owner_changed_while_it_resolved_is_refused_and_touches_nothing(
+    db: Database, launch: Any, monkeypatch: pytest.MonkeyPatch, operation: str
+) -> None:
+    from agentworks.errors import StateConflictError
+    from agentworks.secrets.resolver import Resolver
+
+    monkeypatch.setenv("AW_SECRET_HANDED_ON", "handed-on-private")
+    _vm_emits(db, "handed-on")
+    config = launch.config({"double": {}})
+    if operation == "restart":
+        launch.running_session()
+    resolve = Resolver.resolve
+
+    def resolving(self: Resolver) -> None:
+        resolve(self)
+        _vm_emits(db, "later")
+
+    monkeypatch.setattr(Resolver, "resolve", resolving)
+
+    with pytest.raises(StateError) as refused:
+        _launch_session(db, launch, config, operation)
+    # A restart reports its targets' refusals together, under one error.
+    assert operation == "restart" or isinstance(refused.value, StateConflictError)
+
+    assert "kill" not in launch.events and "tmux_create" not in launch.events and operations() == []
+    assert (db.get_session("s1") is None) == (operation == "create")
+
+
+@pytest.mark.parametrize("operation", ["create", "restart"])
+def test_a_launch_that_needs_a_retired_emitted_secret_names_the_owner_to_reinit(
+    db: Database, launch: Any, operation: str
+) -> None:
+    from agentworks.errors import SecretUnavailableError
+
+    _vm_emits(db, "retired")
+    config = launch.config({"double": {}})
+    if operation == "restart":
+        launch.running_session()
+
+    with pytest.raises(StateError if operation == "restart" else SecretUnavailableError) as refused:
+        _launch_session(db, launch, config, operation)
+
+    # A restart reports its targets' refusals together, so the owner and its repair are in the text.
+    assert "agw vm reinit box" in f"{refused.value} {refused.value.hint}"
+    if operation == "create":
+        assert (refused.value.entity_kind, refused.value.entity_name) == ("vm", "box")
+    assert "kill" not in launch.events and "tmux_create" not in launch.events
+
+
+@pytest.mark.parametrize("named", ["api-key", "private-token"])
+def test_a_session_feature_may_name_only_a_secret_its_own_config_shares(db: Database, launch: Any, named: str) -> None:
+    # The session's own secret, then one the activation has only in its private env.
+    private = {"PRIVATE": {"secret": "private-token"}}
+    config = launch.config({"double": {"env": private, "emit_secrets": {"OWN": named}}})
+    with pytest.raises(StateError):
+        _launch_session(db, launch, config, "create")
+    assert db.get_session("s1") is None and "tmux_create" not in launch.events

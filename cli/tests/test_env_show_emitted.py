@@ -2,12 +2,13 @@
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 import pytest
 
 from agentworks.config import load_config
 from agentworks.db import AppliedStateKey, VersionedPayload
+from agentworks.env.entry import SecretEnvEntry
 from agentworks.env.show import show_env
 from agentworks.feature_setup.model import FeatureRecord, FeatureSetupState
 from agentworks.feature_setup.state import write_feature_setup
@@ -23,7 +24,7 @@ if TYPE_CHECKING:
 __all__ = ["_all_platforms_supported"]
 
 
-def _emit(db: Database, kind: str, name: str, component: str, **features: dict[str, str]) -> None:
+def _emit(db: Database, kind: str, name: str, component: str, **features: dict[str, Any]) -> None:
     records = tuple(
         FeatureRecord(component=component, feature=feature, config={}, complete=True, emitted_env=env)  # type: ignore[arg-type]
         for feature, env in features.items()
@@ -102,3 +103,26 @@ def test_an_unreadable_record_shows_authored_env_alone_and_says_whose_record_it_
     assert not any(row.feature for row in rows.values())
     (warning,) = captured_output.warnings
     assert "claude" in warning
+
+
+@pytest.mark.parametrize("resolve", [False, True])
+def test_an_emitted_secret_name_shows_its_feature_and_its_value_only_when_asked(
+    db: Database, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, captured_output, resolve: bool
+) -> None:
+    monkeypatch.setenv("AW_SECRET_HANDED_ON", "handed-on-value")
+    config = load_config(_write_config(tmp_path), warn_issues=False)
+    _seed_db(db, with_workspace=False, with_agent=True)
+    _emit(db, "agent", "claude", "agent", cloud={"TOKEN": SecretEnvEntry(secret="handed-on"), "PLAIN": "x"})
+
+    rows = {
+        row.key: row
+        for row in show_env(
+            db, config, agent_name="claude", reveal_secrets=resolve, interaction=TtyInteractionPolicy.REFUSE
+        )
+    }
+
+    row = rows["TOKEN"]
+    assert (row.scope, row.feature, row.is_secret) == ("agent", "cloud", True)
+    assert (row.rendered_value == "handed-on-value") is resolve
+    assert ("handed-on-value" in repr(captured_output.lines)) is resolve
+    assert not rows["PLAIN"].is_secret

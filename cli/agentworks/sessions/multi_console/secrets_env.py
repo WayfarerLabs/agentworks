@@ -73,6 +73,7 @@ def _pane_secret_target(
     guarantee for that shape.
     """
     from agentworks.agents.templates import resolve_live_template as _resolve_agent_template
+    from agentworks.env.scopes import emitted_env
     from agentworks.secrets import SecretTarget
     from agentworks.vms.admin_templates import resolve_live_template as _resolve_admin_template
     from agentworks.vms.templates import resolve_live_template as _resolve_vm_template
@@ -90,6 +91,7 @@ def _pane_secret_target(
             vm=vm_tmpl.env,
             workspace=ws_tmpl.env,
             admin=_resolve_admin_template(db, registry, vm.name, vm.admin_template).env,
+            emitted=emitted_env(db, vm=vm.name, workspace=workspace.name, agent=None),
             label=f"console-pane:{session.name}/admin",
         )
         from agentworks.interpolation import context_values
@@ -114,6 +116,7 @@ def _pane_secret_target(
         vm=vm_tmpl.env,
         workspace=ws_tmpl.env,
         agent=agent_tmpl.env,
+        emitted=emitted_env(db, vm=vm.name, workspace=workspace.name, agent=agent.name),
         label=f"console-pane:{session.name}/agent",
     )
     from agentworks.interpolation import context_values
@@ -144,6 +147,7 @@ def _admin_only_secret_target(
     contexts don't apply (the admin shell isn't tied to either).
 
     """
+    from agentworks.env.scopes import emitted_env
     from agentworks.secrets import SecretTarget
     from agentworks.vms.admin_templates import resolve_live_template as _resolve_admin_template
     from agentworks.vms.templates import resolve_live_template as _resolve_vm_template
@@ -152,6 +156,7 @@ def _admin_only_secret_target(
     target = SecretTarget(
         vm=vm_tmpl.env,
         admin=_resolve_admin_template(db, registry, vm.name, vm.admin_template).env,
+        emitted=emitted_env(db, vm=vm.name, agent=None),
         label=label,
     )
     from agentworks.interpolation import context_values

@@ -421,7 +421,7 @@ def test_manifest_resolver_shares_rotating_aws_secret_with_env_and_files(
         before = len(sdk.calls)
         resolver = Resolver(config, registry, interaction=TtyInteractionPolicy.REFUSE)
         try:
-            resolver.register_targets([SecretTarget(vm={}, agent=entries)])
+            resolver.register_targets([SecretTarget(vm={}, agent=entries, emitted=EmittedEnv())])
             prepared.plan.register_secrets(resolver)
             resolver.resolve()
             values = resolver.values
