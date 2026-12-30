@@ -176,7 +176,7 @@ def repair_workspace(
     with db.snapshot():
         layers = layer_inputs(db, vm, ws)
         binding = resolve_repair_binding(db, registry, ws)
-    declared_files = prepare_repair_files(binding)
+    declared_files = prepare_repair_files(registry, ws.name, binding)
     with (
         gated_vm_boundary(
             db,

@@ -10,14 +10,16 @@ contract.
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from typing import TYPE_CHECKING, Literal, get_args
+from typing import TYPE_CHECKING, Annotated, Literal, get_args
 
-from pydantic import BaseModel, Field
+from pydantic import AfterValidator, BaseModel, Field
 
 from agentworks.capabilities.base import Capability
-from agentworks.env.entry import EnvTable
-from agentworks.errors import StateError
-from agentworks.schema import AgwModel
+from agentworks.declared_files.entry import SecretFileEntry, TextFileEntry
+from agentworks.declared_files.paths import MAX_COMPONENT_BYTES, has_key_form
+from agentworks.env.entry import EnvTable, SecretEnvEntry
+from agentworks.errors import StateError, ValueFreeError
+from agentworks.schema import AgwModel, AgwRootModel, MergeStrategy, StructuralUnion
 
 if TYPE_CHECKING:
     from collections.abc import Mapping
@@ -31,6 +33,7 @@ if TYPE_CHECKING:
         VMFeatureRetirement,
         WorkspaceFeatureInvocation,
     )
+    from agentworks.declared_files.entry import FileEntry
     from agentworks.resources.reference import ResourceReference
 
 FeatureFacet = Literal["vm", "user", "workspace", "session"]
@@ -46,8 +49,30 @@ activation. A session facet keeps no record and leaves nothing to undo.
 """
 
 
+def _check_private_file_name(name: str) -> str:
+    """Boundary: a name from an operator-authored template or instance spec, which becomes part of a path on the VM."""
+    if "/" in name or not has_key_form(name, absolute=False):
+        raise ValueFreeError(
+            f"private file name {name!r} must be one printable path component of at most {MAX_COMPONENT_BYTES} bytes, "
+            "with no '/' or backslash, and not '.' or '..'"
+        )
+    return name
+
+
+PrivateFileName = Annotated[str, AfterValidator(_check_private_file_name)]
+"""What a facet looks a private file up by, and the file's own name on the VM."""
+
+
+class PrivateFileEntry(AgwRootModel[Annotated[TextFileEntry | SecretFileEntry, StructuralUnion()]]):
+    """One private file: exactly one of ``text`` or ``secret``, and optionally its ``mode``, "0600" by default."""
+
+
 class FeatureFacetConfig(AgwModel):
-    """What every feature facet's config accepts; a facet's own model extends it."""
+    """What every feature facet's config accepts; a facet's own model extends it.
+
+    Every field here is a private input of one run, so none is part of the
+    config an applied record keeps (:data:`PRIVATE_FIELDS`).
+    """
 
     env: EnvTable = Field(default_factory=dict)
     """Environment for this facet's execution only, delivered as the
@@ -57,12 +82,37 @@ class FeatureFacetConfig(AgwModel):
     secret-backed value is resolved only by operations that run this facet and
     is never stored."""
 
+    files: dict[PrivateFileName, Annotated[PrivateFileEntry, MergeStrategy.REPLACE]] = Field(default_factory=dict)
+    """Files for this facet's execution only, by name. They are on the VM
+    while the facet runs, readable only by the user it runs as, and the
+    invocation's ``private_files`` gives each one's path; they are removed when
+    it ends. A text file's content is ordinary configuration; a secret-backed
+    one's is resolved only by operations that run this facet and is never
+    stored."""
+
+
+PRIVATE_FIELDS = frozenset(FeatureFacetConfig.model_fields)
+"""The config fields an applied record never holds."""
+
+
+def without_private_inputs(config: Mapping[str, object]) -> dict[str, object]:
+    """``config`` with every private input empty.
+
+    Emptied rather than left out: a facet's model may give one a default,
+    which reading the config against that model would fill back in.
+    """
+    return {**config, **{field: {} for field in PRIVATE_FIELDS}}
+
 
 @dataclass(frozen=True)
 class FeatureEmission:
     """What a facet hands back to its own scope: env entries and hints, by name.
 
-    Values are literal and never secret. For a vm, user or workspace
+    An env entry is a literal, which is never a secret's value, or a
+    ``SecretEnvEntry`` naming one of :meth:`Feature.shareable_secret_names`,
+    a secret that a config field outside the private ``env`` and ``files``
+    names; a workspace facet may name none. The name is what is stored, and each
+    later use resolves the secret's current value. For a vm, user or workspace
     facet, core stores both parts in the owner's record: ``env`` is
     composed below the authored env of the same scope, for later features,
     harness integrations, sessions and shells, and ``hints`` join the
@@ -70,7 +120,7 @@ class FeatureEmission:
     one launch it ran before and is not stored.
     """
 
-    env: Mapping[str, str] = field(default_factory=dict)
+    env: Mapping[str, str | SecretEnvEntry] = field(default_factory=dict)
     hints: Mapping[str, str] = field(default_factory=dict)
 
 
@@ -120,9 +170,35 @@ class Feature(Capability):
             entity_name=owner_name,
         )
 
+    def scope_files(self) -> Mapping[str, FileEntry]:
+        """Files this activation keeps at its owner's scope, derived from its config alone.
+
+        For what must outlast the facet's run, such as a certificate a tool
+        reads again on every use. Keys and entries are those of the owner's
+        own ``files`` block, and core joins them to it: each file is in place
+        before the facet's init runs, and is removed before its retire runs.
+        Only the vm and user facets may keep files. The same config always
+        returns the same files, and a ``secret`` entry names a secret that
+        config references. Core calls this on the config without its private
+        ``env``, whose values are never kept at rest.
+        """
+        return {}
+
     def secret_names(self) -> tuple[str, ...]:
-        """The secrets this activation's config references, those of its private env among them."""
+        """The secrets this activation's config references, those of its private env and files among them."""
         return tuple(dict.fromkeys(reference.name for reference in self._secret_refs))
+
+    def shareable_secret_names(self) -> tuple[str, ...]:
+        """The secrets this activation may hand on to its scope: those a config field outside its private inputs names.
+
+        A secret named only in the private ``env`` or ``files`` is for the
+        facet's run alone, so no emission may name it.
+        """
+        from agentworks.schema import extract_references
+
+        shared = without_private_inputs(self.config.model_dump(mode="json"))
+        references = extract_references(type(self.config), shared)
+        return tuple(dict.fromkeys(reference.name for reference in references if reference.kind == "secret"))
 
     def config_secret_refs(self) -> tuple[ResourceReference, ...]:
         """This activation's secret references, sourced to its owner, for the node that holds it.

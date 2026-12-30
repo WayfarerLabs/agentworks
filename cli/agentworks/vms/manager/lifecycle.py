@@ -217,8 +217,8 @@ def create_vm(
     from agentworks.env.record import EnvRecord, write_env
 
     # Declared files that cannot all be applied refuse before anything prompts or resolves.
-    vm_files_plan = files_plan("vm", layered_vm_tmpl)
-    admin_files_plan = files_plan("admin", layered_admin)
+    vm_files_plan = files_plan(registry, "vm", name, layered_vm_tmpl)
+    admin_files_plan = files_plan(registry, "admin", name, layered_admin)
     env_record = EnvRecord(
         {"vm": planned_table(layered_vm_tmpl).entries, "admin": planned_table(layered_admin).entries}
     )

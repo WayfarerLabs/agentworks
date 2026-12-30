@@ -37,8 +37,9 @@ def warn_if_pending(
     """Warn once per request for each composed scope and kind whose declarations differ from its record.
 
     ``vm`` and each row given are the scopes the command composes without
-    applying them. A declaration that does not resolve, or a record that does
-    not decode, draws no warning, since describe reports it. A batch worker
+    applying them. A declaration that does not resolve or activates a feature
+    that cannot be bound, or a record that does not decode, draws no warning,
+    since describe reports it. A batch worker
     stays silent, since its coordinator composes the same scopes.
     """
     if output.in_worker():
@@ -52,7 +53,7 @@ def warn_if_pending(
     }
 
     def warn(owner_kind: FilesOwnerKind, owner_name: str, *scopes: ProvisionedScope) -> None:
-        _warn_owner(db, owner_kind, owner_name, {scope: declared[scope] for scope in scopes if scope in declared})
+        _warn_owner(db, registry, owner_kind, owner_name, {scope: declared[scope] for scope in scopes if scope in declared})
 
     warn("vm", vm.name, "vm", "admin")
     if workspace is not None:
@@ -62,11 +63,15 @@ def warn_if_pending(
 
 
 def _warn_owner(
-    db: Database, owner_kind: FilesOwnerKind, owner_name: str, declared: Mapping[ProvisionedScope, DeclaresScope]
+    db: Database,
+    registry: Registry,
+    owner_kind: FilesOwnerKind,
+    owner_name: str,
+    declared: Mapping[ProvisionedScope, DeclaresScope],
 ) -> None:
     kinds = {
         "env": pending_env(db, owner_kind, owner_name, {scope: value.env for scope, value in declared.items()}),
-        "files": pending_files(db, owner_kind, owner_name, {scope: value.files for scope, value in declared.items()}),
+        "files": pending_files(db, registry, owner_kind, owner_name, declared),
     }
     for scope in declared:
         for kind, comparisons in kinds.items():

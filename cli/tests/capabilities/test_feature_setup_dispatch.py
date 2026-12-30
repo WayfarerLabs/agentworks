@@ -17,24 +17,25 @@ from agentworks.capabilities.feature.setup import (
     WorkspaceFeatureInvocation,
 )
 from agentworks.capabilities.harness_integration.kinds import HarnessIntegrationEntry
-from agentworks.env.entry import EnvEntry
-from agentworks.env.identity import ResourceContext
+from agentworks.env.entry import EnvEntry, SecretEnvEntry
+from agentworks.env.identity import LAUNCH_IDENTITY_ENV, ResourceContext
 from agentworks.env.merge import EmittedEnv
-from agentworks.errors import ConfigError, StateError
+from agentworks.errors import ConfigError, ExternalError, StateError
 from agentworks.execution.envelope import MAX_STRING_BYTES
 from agentworks.feature_setup.emission import accepted_emission
 from agentworks.feature_setup.inputs import FeatureInputs
 from agentworks.feature_setup.model import MAX_EMITTED_HINTS, MAX_HINT_BYTES, FeatureRecord, FeatureSetupState
 from agentworks.feature_setup.state import read_feature_setup, write_feature_setup
 from agentworks.origin import Origin
+from agentworks.owner_setup.lifecycle import OwnerSetupPlan, withdraw_outdated_emissions
 from agentworks.owner_setup.outcomes import Redactor, SetupFailure
 from agentworks.resources.graph import DisabledMark
 from agentworks.resources.registry import Registry
 from agentworks.schema import CapabilityConfig
 from agentworks.secrets.base import SecretDecl
-from agentworks.secrets.orchestration import SecretTarget
 from tests.feature_fixtures import DoubleConfig, DoubleFeature, doubles, operations
 from tests.nested_locks_support import run_feature_setup_held
+from tests.secret_target_support import authored_target
 from tests.vm_access_support import Admin, RecordingVMAccess
 
 if TYPE_CHECKING:
@@ -83,7 +84,7 @@ class Case:
         self.vm = db.get_vm("box") or db.insert_vm("box", site="local", hostname="box", admin_username="admin")
         self.access = RecordingVMAccess([], Admin())
         self.context = ResourceContext(vm_name="box", platform="fixture", site="local", user="worker")
-        self.target = SecretTarget(vm=_env(SCOPE="scope-value", SCOPE_SECRET={"secret": "scope-secret"}))
+        self.target = authored_target(vm=_env(SCOPE="scope-value", SCOPE_SECRET={"secret": "scope-secret"}))
         self.failures: list[SetupFailure] = []
         self.ancestors = EmittedEnv()
 
@@ -116,6 +117,7 @@ class Case:
             Mock() if registry is None else registry,
             inputs,
             invocation,
+            admin_files=self.access.files(),
             values=_VALUES,
             context=self.context,
             ancestors=self.ancestors,
@@ -123,6 +125,11 @@ class Case:
             failures=self.failures,
             buffered=buffered,
         )
+
+    def withdraw(self, activations: dict[str, CapabilityConfig]) -> None:
+        """What an owning reinit does with ``activations`` under its lock, before its files step."""
+        plan = OwnerSetupPlan(self.kind, "owner", self.component, self.inputs(activations), None)  # type: ignore[arg-type]
+        withdraw_outdated_emissions(self.db, _registry(), (plan,), operation="fixture-setup")
 
     def records(self) -> tuple[FeatureRecord, ...]:
         return read_feature_setup(self.db, self.kind, "owner").of(self.component)  # type: ignore[arg-type]
@@ -189,7 +196,7 @@ def test_a_reserved_name_in_private_env_resolves_no_secret_and_renders_no_templa
     reserved = {"AGENTWORKS_A": {"secret": "never-resolved"}, "AGENTWORKS_B": "${agw:session_name}"}
     activations = _activations(double={"env": {**reserved, "KEPT": "x"}})
     inputs = case.inputs(activations)
-    assert inputs.secret_names(_registry()) == ("scope-secret",)
+    assert [decl.name for decl in inputs.secret_declarations(_registry())] == ["scope-secret"]
     inputs.validate_context(_registry(), {"vm_name": "box"})
     case.run(activations)
     (observed,) = DoubleFeature.observed
@@ -209,7 +216,9 @@ def test_no_private_value_reaches_applied_state(case: Case, db: Database) -> Non
         )
     )
     (record,) = case.records()
-    assert record.config == DoubleConfig(token="token-secret", label="kept").model_dump(mode="json", exclude={"env"})
+    assert record.config == DoubleConfig(token="token-secret", label="kept").model_dump(
+        mode="json", exclude={"env", "files"}
+    )
     stored = "".join(str(item.payload.value) for item in db.instance_state.get_applied_slices("agent", "owner"))
     assert "literal-private" not in stored and "env-private" not in stored and "token-private" not in stored
 
@@ -445,6 +454,50 @@ def test_emitted_hints_are_stored_as_captured_text_and_replaced_by_each_success(
     assert case.records()[0].emitted_hints == {"note": "new"}
 
 
+@pytest.mark.parametrize("component", _COMPONENTS)
+def test_an_activation_may_name_a_secret_its_config_names_and_a_workspaces_none(case: Case, component: str) -> None:
+    naming = {
+        "token": "token-secret",
+        "emit_secrets": {"TOKEN": "token-secret"},
+    }
+    case.run(_activations(double=naming, second={}))
+    first, second = case.records()
+    environment = cast("Any", DoubleFeature.observed[-1].invocation).environment
+    if component == "workspace":
+        # Nothing runs a workspace facet again, so a name it stored could never be replaced.
+        assert not first.complete and first.emitted_env == {} and "TOKEN" not in environment
+        return
+    assert first.complete and second.complete
+    assert first.emitted_env == {"TOKEN": SecretEnvEntry(secret="token-secret")}
+    # The next feature sees the value, and is not handed the secret as its own.
+    assert environment["TOKEN"] == "token-private"
+
+
+@pytest.mark.parametrize("component", ["agent"])
+@pytest.mark.parametrize("private", ["env", "files"])
+def test_an_emission_may_not_name_a_secret_given_only_as_a_private_input(case: Case, private: str) -> None:
+    given = {private: {"PRIVATE": {"secret": "env-secret"}}, "emit_secrets": {"NAME": "env-secret"}}
+    case.run(_activations(double=given))
+    (record,) = case.records()
+    assert not record.complete and record.emitted_env == {}
+    # Naming the same secret in a config field is the operator's choice to share it.
+    case.run(_activations(double={**given, "token": "env-secret"}))
+    (record,) = case.records()
+    assert record.complete and record.emitted_env == {"NAME": SecretEnvEntry(secret="env-secret")}
+
+
+@pytest.mark.parametrize("component", ["agent"])
+@pytest.mark.parametrize("named", ["scope-secret", "undeclared", "token-private"])
+def test_a_secret_the_activation_was_not_given_is_refused_without_quoting_what_was_named(
+    case: Case, named: str
+) -> None:
+    case.run(_activations(double={"token": "token-secret", "emit_secrets": {"NAME": named}}))
+    (record,) = case.records()
+    assert not record.complete and record.emitted_env == {}
+    (failure,) = case.failures
+    assert named not in str(failure)
+
+
 @pytest.mark.parametrize("component", ["agent"])
 def test_a_value_the_operator_also_keeps_as_another_secret_is_accepted(case: Case) -> None:
     case.run(_activations(double={"token": "token-secret", "emit_env": {"NAME": "scope-private"}}))
@@ -454,15 +507,90 @@ def test_a_value_the_operator_also_keeps_as_another_secret_is_accepted(case: Cas
 @pytest.mark.parametrize("env", [{"NAME": 1}, {1: "value"}, ["NAME"]])
 def test_an_emission_that_is_not_text_by_name_is_refused(env: Any) -> None:
     with pytest.raises(StateError):
-        accepted_emission(FeatureEmission(env=env), Redactor())
+        accepted_emission(FeatureEmission(env=env), (), nameable=())
     with pytest.raises(StateError):
-        accepted_emission(FeatureEmission(hints=env), Redactor())
+        accepted_emission(FeatureEmission(hints=env), (), nameable=())
+
+
+@pytest.mark.parametrize("name", ["NOT A NAME", "AGENTWORKS_VM", min(LAUNCH_IDENTITY_ENV), "SECRET_AS_NAME"])
+def test_an_entry_that_names_a_secret_is_held_to_the_same_env_names(name: str) -> None:
+    emission = FeatureEmission(env={name: SecretEnvEntry(secret="token-secret")})
+    with pytest.raises(StateError):
+        accepted_emission(emission, _VALUES.values(), nameable=("token-secret",))
 
 
 @pytest.mark.parametrize("component", ["agent"])
 def test_a_value_that_only_contains_a_secret_is_the_authors_contract_not_refused(case: Case) -> None:
     case.run(_activations(double={"emit_env": {"NAME": "prefix-token-private"}}))
     assert case.records()[0].complete
+
+
+# -- What is withdrawn before the files step ----------------------------------
+
+_KEPT = {"kept.conf": {"text": "one\n"}}
+_MOVED = {"kept.conf": {"text": "two\n"}}
+_EMISSION: dict[str, Any] = {"emit_env": {"NAME": "first"}, "emit_hints": {"note": "first"}}
+
+
+@pytest.mark.parametrize("component", ["agent"])
+@pytest.mark.parametrize(
+    ("before", "after", "withdrawn"),
+    [
+        ({"keep": _KEPT}, {"keep": _KEPT}, False),
+        ({"keep": _KEPT}, {"keep": _KEPT, "env": {"PRIVATE": "new"}, "files": {"key": {"text": "new"}}}, False),
+        ({"keep": _KEPT}, {"keep": _MOVED}, True),
+        ({"keep": _KEPT}, {"keep": _KEPT, "label": "changed"}, True),
+        ({"keep": _KEPT}, {}, True),
+        ({}, {"keep": _KEPT}, True),
+        ({}, {"label": "changed"}, False),
+        ({}, None, True),
+    ],
+    ids=[
+        "unchanged",
+        "private-inputs-changed",
+        "file-changed",
+        "other-field-changed",
+        "file-dropped",
+        "file-added",
+        "never-kept-files",
+        "activation-dropped",
+    ],
+)
+def test_an_emission_a_changed_file_can_outdate_is_withdrawn_and_only_success_restores_it(
+    case: Case, monkeypatch, before: dict[str, Any], after: dict[str, Any] | None, withdrawn: bool
+) -> None:
+    case.run(_activations(double={**before, **_EMISSION}, second=_EMISSION))
+    recorded = case.records()
+    desired = _activations(**({} if after is None else {"double": {**after, **_EMISSION}}), second=_EMISSION)
+
+    case.withdraw(desired)
+
+    first, second = case.records()
+    assert second == recorded[1], "another feature's record stands"
+    if withdrawn:
+        assert not first.complete and (first.emitted_env, first.emitted_hints) == ({}, {})
+    else:
+        assert first == recorded[0]
+    assert first.config == recorded[0].config
+    if after is None:
+        return
+
+    with monkeypatch.context() as patch:
+        # Failing from outside the config, as a rotated secret that is refused does.
+        patch.setattr(DoubleFeature, "_init", Mock(side_effect=ExternalError("refused")))
+        case.run(desired)
+    assert case.records()[0].emitted_env == ({} if withdrawn else {"NAME": "first"})
+    case.run(desired)
+    assert case.records()[0].complete and case.records()[0].emitted_env == {"NAME": "first"}
+
+
+@pytest.mark.parametrize("component", ["agent"])
+def test_an_emission_whose_recorded_config_no_longer_validates_is_withdrawn(case: Case) -> None:
+    # What it kept at the scope cannot be told, so its emission is not trusted.
+    stored = FeatureRecord(component="agent", feature="double", config={"gone": 1}, emitted_env={"NAME": "old"})
+    write_feature_setup(case.db, "agent", "owner", FeatureSetupState(records=(stored,)), operation="fixture")
+    case.withdraw(_activations(double={}))
+    assert case.records()[0].emitted_env == {}
 
 
 # -- Retirement ---------------------------------------------------------------
@@ -532,8 +660,9 @@ def test_a_retirement_that_cannot_run_stays_pending_without_failing(
         # A registry whose feature row is disabled, as a plugin the operator turned off leaves it.
         registry = _registry(disabled=True)
     elif obstacle == "no-retire":
-        # A later version of the feature that dropped the retire operation.
-        monkeypatch.setattr(DoubleFeature, "user_retire", Feature.user_retire)
+        # A later version of the feature that dropped its user facet.
+        for operation in ("user_init", "user_retire"):
+            monkeypatch.setattr(DoubleFeature, operation, getattr(Feature, operation))
     else:
         stored = read_feature_setup(case.db, "agent", "owner").records[0]
         write_feature_setup(

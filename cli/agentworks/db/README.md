@@ -105,15 +105,26 @@ operator to a compatible or newer Agentworks release; malformed known payloads r
 repair or known-good-backup guidance. Backup uses the same codecs and distinction when it
 canonicalizes selected applied state.
 
+## Feature setup applied state
+
+The `feature-setup` slice records one entry per component and feature, version 4, through the
+`feature_setup.state` codec: whether setup completed, a pending retirement, the reasons the last
+attempt reported, the config that last completed without its private `env` and `files`, and the env
+and hints the feature emitted. An emitted env entry is a literal string or `{"secret": "NAME"}`. No
+secret's value is stored. Version 2 added emitted env, version 3 emitted hints and version 4 the
+entry that names a secret. Earlier versions stay readable, and the next write stores the current
+one.
+
 ## Declared files applied state
 
 The `files` slice records the files a scope's `files` declarations wrote, version 2, through the
 `declared_files.record` codec. Each component holds its entries sorted by key: the key (absolute for
 `vm`, relative to the account home or workspace root otherwise), the mode written, the declaring
-layer, and a content reference. A `text` or `source` entry records the digest of the bytes written
-and a source its reference; a secret records its name and the written file's device, inode and
-change time, never a digest of its value. A `workspace` component holds no secret. The decoder
-checks each key's form but not the paths a later release reserves, so such a record still decodes.
+layer (a template, the instance, or the feature that keeps the file), and a content reference. A
+`text` or `source` entry records the digest of the bytes written and a source its reference; a
+secret records its name and the written file's device, inode and change time, never a digest of its
+value. A `workspace` component holds no secret. The decoder checks each key's form but not the paths
+a later release reserves, so such a record still decodes.
 
 A secret entry also records `selected_identifier`, the name or ID of the provider item the last
 application read the value from, when its backend named one. It is absent otherwise. Version 1 had

@@ -24,8 +24,8 @@ if TYPE_CHECKING:
         InstanceStateInspection,
     )
     from agentworks.db.instance_state import JsonObject, JsonValue
-    from agentworks.declared_files.inspection import DeclaredFiles
-    from agentworks.env.inspection import DeclaredEnv
+    from agentworks.declared_files.features import DeclaresFiles
+    from agentworks.env.applied import DeclaresEnv
     from agentworks.resources.access import ResourceIdentity
     from agentworks.resources.inheritance import LayeredResolution
     from agentworks.resources.registry import Registry
@@ -139,15 +139,21 @@ class InstanceStateIssueCode(StrEnum):
     APPLIED_RECORD_UNSUPPORTED = "applied-record-unsupported"
     LIFECYCLE_EVIDENCE_UNAVAILABLE = "lifecycle-evidence-unavailable"
     CURRENT_IDENTITY_UNAVAILABLE = "current-identity-unavailable"
+    FEATURE_UNAVAILABLE = "feature-unavailable"
 
 
 @dataclass(frozen=True, slots=True)
 class InstanceStateIssue:
-    """A bounded structural issue that prevented one inspection fact."""
+    """A bounded structural issue that prevented one inspection fact.
+
+    ``feature`` names the feature a ``feature-unavailable`` issue is about,
+    whose activation is in the declaration ``slot`` names.
+    """
 
     code: InstanceStateIssueCode
     slot: str | None = None
     record_key: str | None = None
+    feature: str | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -275,14 +281,13 @@ def single_declaration_instance_state[T: BaseModel, R](
     selection: ResourceIdentity,
     inspection: InstanceStateInspection,
     resolve: Callable[[T | None], LayeredResolution[R]] | None,
-    env: Callable[[R], DeclaredEnv],
-    files: Callable[[R], DeclaredFiles] | None = None,
+    registry: Registry | None,
 ) -> InstanceStateDescription:
     """Collect one non-VM declaration slot from a singular DB inspection.
 
-    ``env`` and ``files`` read the declared tables from the resolved
-    declaration, each compared with the owner's record of it. A session
-    declares no files.
+    The declared ``env`` and ``files`` are each compared with the owner's
+    record of it. ``registry`` binds the features that keep some of an
+    agent's or a workspace's files; a session declares none.
     """
     from agentworks.declared_files.entry import project_file_texts
     from agentworks.errors import NotFoundError, StateError
@@ -404,16 +409,16 @@ def single_declaration_instance_state[T: BaseModel, R](
     )
 
     state = include_native_setup(include_feature_setup(state, inspection), inspection)
-    if files is not None:
+    if instance_kind != "session":
         from agentworks.declared_files.inspection import include_declared_files
 
-        owner_kind = cast("Literal['workspace', 'agent']", instance_kind)
         state = include_declared_files(
             state,
             inspection,
-            owner_kind=owner_kind,
+            registry=registry,
+            owner_kind=instance_kind,
             owner_name=instance_name,
-            declared={owner_kind: None if layered is None else files(layered.value)},
+            declared={instance_kind: None if layered is None else cast("DeclaresFiles", layered.value)},
         )
     from agentworks.env.inspection import include_declared_env
 
@@ -422,7 +427,7 @@ def single_declaration_instance_state[T: BaseModel, R](
         inspection,
         owner_kind=instance_kind,
         owner_name=instance_name,
-        declared={instance_kind: None if layered is None else env(layered.value)},
+        declared={instance_kind: None if layered is None else cast("DeclaresEnv", layered.value).env},
     )
 
 
@@ -500,6 +505,7 @@ def instance_state_data(state: InstanceStateDescription) -> JsonObject:
                 "code": issue.code.value,
                 **({"slot": issue.slot} if issue.slot is not None else {}),
                 **({"record_key": issue.record_key} if issue.record_key is not None else {}),
+                **({"feature": issue.feature} if issue.feature is not None else {}),
             }
             for issue in state.issues
         ],
@@ -577,6 +583,8 @@ def render_instance_state(state: InstanceStateDescription) -> None:
         output.info("\nInstance-state issues:")
         for issue in state.issues:
             context = issue.slot or issue.record_key
+            if issue.feature is not None:
+                context = f"{context}: feature/{issue.feature}"
             output.detail(sanitize_fact_line(f"{issue.code.value}{f' ({context})' if context else ''}"))
 
 

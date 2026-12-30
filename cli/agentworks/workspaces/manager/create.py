@@ -207,7 +207,7 @@ def create_workspace(
     from agentworks.env.applied import applied_scopes, planned_table
 
     # Declared files that cannot all be applied refuse before anything prompts or resolves.
-    workspace_files_plan = files_plan("workspace", layered_template)
+    workspace_files_plan = files_plan(registry, "workspace", name, layered_template)
     workspace_env = planned_table(layered_template)
     # Advise if the resolved template's repo remote will not resolve
     # cleanly against the declared git credentials (config-only, no
@@ -456,8 +456,7 @@ def _workspace_instance_state(
                 instance_name=workspace.name,
             )
         ),
-        env=lambda resolved: resolved.env,
-        files=lambda resolved: resolved.files,
+        registry=registry,
     )
 
 

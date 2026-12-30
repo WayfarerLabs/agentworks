@@ -19,7 +19,7 @@ from agentworks.capabilities.harness_integration import ShellIntegration
 from agentworks.db import AppliedStateKey, Database, InitStatus, SessionMode, SessionStatus, VersionedPayload
 from agentworks.env.record import emitted_var, read_env
 from agentworks.errors import AgentworksError, ExternalError, StateError
-from agentworks.execution.access import Agent
+from agentworks.execution.access import Admin, Agent
 from agentworks.plugins import Plugin, seated_plugin
 from agentworks.secrets.policy import TtyInteractionPolicy
 from agentworks.secrets.resolver import Resolver
@@ -42,6 +42,8 @@ from tests.vm_access_support import guest_result
 if TYPE_CHECKING:
     from collections.abc import Iterator
     from pathlib import Path
+
+    from tests.vm_access_support import AccessRecorder
 
 _SECRETS = {"api-key": "env-private", "feature-token": "token-private", "private-token": "feature-private"}
 _SOCKET = "/run/agentworks/admin-tmux-sockets/agentworks/s1.sock"
@@ -90,6 +92,7 @@ def launch(db: Database, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Any
         pane_env: dict[str, str] = {}
         contexts: list[Any] = []
         harness_reads: list[str] = []
+        recorder: AccessRecorder
 
         def config(
             self,
@@ -137,7 +140,7 @@ def launch(db: Database, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Any
                 return guest_result(stdout="/home/agentworks")
             return super().answer(call)
 
-    _route_guests(monkeypatch, Guest(result.events), Guest(result.events))
+    result.recorder = _route_guests(monkeypatch, Guest(result.events), Guest(result.events))
     # The guest double has no file system: publication of the staged run is out of these tests' reach.
     monkeypatch.setattr("agentworks.artifacts.session.publish_artifacts", lambda *a, **k: ArtifactPublication())
 
@@ -546,6 +549,55 @@ def test_an_agent_sessions_features_run_as_the_agent(
     assert invocation.environment["AGENTWORKS_SESSION_KIND"] == "agent"
 
 
+def test_an_agent_sessions_private_files_are_the_agents_and_gone_before_the_harness_starts(
+    db: Database, launch: Any, monkeypatch: pytest.MonkeyPatch, resolve_counter: list[list[str]]
+) -> None:
+    config = launch.config({"double": {"files": {"key": {"secret": "private-token"}}}})
+    db.insert_agent("a1", "box", "agt-a1", template="default")
+    monkeypatch.setattr("agentworks.agents.grants.add_to_workspace_group", lambda *a, **k: None)
+    calls = launch.recorder.calls
+    at_facet: list[int] = []
+    original = DoubleFeature.session_init
+
+    def marking(self: Any, invocation: Any) -> FeatureEmission:
+        at_facet.append(len(calls))
+        return original(self, invocation)
+
+    at_start: list[int] = []
+    start = ShellIntegration.start
+
+    def marking_start(self: Any, *args: Any, **kwargs: Any) -> Any:
+        at_start.append(len(calls))
+        return start(self, *args, **kwargs)
+
+    monkeypatch.setattr(DoubleFeature, "session_init", marking)
+    monkeypatch.setattr(ShellIntegration, "start", marking_start)
+
+    session_manager.create_session(
+        db, config, name="s1", workspace="ws1", agent="a1", interaction=TtyInteractionPolicy.REFUSE
+    )
+
+    (invocation,) = _invocations()
+    assert invocation.secrets == {"private-token": "feature-private"}
+    assert "private-token" in [name for batch in resolve_counter for name in batch]
+    directory = invocation.private_files["key"].removesuffix("/key")
+    before, after = calls[: at_facet[0]], calls[at_facet[0] : at_start[0]]
+    # The agent's own directory is made for it as root, on the admin's access; the agent does the rest.
+    assert [(call.identity, call.request.elevated) for call in before[-4:]] == [
+        (Admin(), True),
+        (Admin(), True),
+        (Agent("a1", "agt-a1"), False),
+        (Agent("a1", "agt-a1"), False),
+    ]
+    assert before[-1].request.stdin.data.endswith(b"feature-private")
+    removal = next(call for call in after if getattr(call.request, "argv", ())[-1:] == (directory,))
+    assert removal.identity == Agent("a1", "agt-a1")
+    # Neither the files nor their content outlive the facet in what the session is launched with.
+    assert not any(value in str(launch.pane_env) for value in ("feature-private", directory))
+    stored = "".join(str(item.payload.value) for item in db.instance_state.get_applied_slices("session", "s1"))
+    assert "feature-private" not in stored and directory not in stored
+
+
 def test_a_hint_the_session_template_declares_beats_one_a_feature_emits(db: Database, launch: Any) -> None:
     declared = {"declare": {"hints": {"note": {"text": "declared by the operator"}}}}
     config = launch.config({"double": {"emit_hints": {"note": "emitted", "other": "emitted too"}}}, artifacts=declared)
@@ -609,3 +661,115 @@ def test_a_spec_with_a_bad_feature_field_is_refused_under_that_features_path(db:
     # The path locates the field for an operator with several features: the map, then the feature.
     assert "features.double" in str(refused.value)
     assert db.instance_state.get_desired_overlay("session", "s1") is None
+
+
+# -- env that names a secret --------------------------------------------------
+
+
+def _vm_emits(db: Database, secret: str) -> None:
+    from agentworks.env.entry import SecretEnvEntry
+    from agentworks.feature_setup.model import FeatureRecord, FeatureSetupState
+    from agentworks.feature_setup.state import write_feature_setup
+
+    record = FeatureRecord(
+        component="vm",
+        feature="double",
+        config={},
+        complete=True,
+        emitted_env={"FROM_VM": SecretEnvEntry(secret=secret)},
+    )
+    write_feature_setup(db, "vm", "box", FeatureSetupState(records=(record,)), operation="fixture")
+
+
+def _launch_session(db: Database, launch: Any, config: Any, operation: str) -> None:
+    options: dict[str, Any] = {"interaction": TtyInteractionPolicy.REFUSE}
+    if operation == "create":
+        session_manager.create_session(db, config, name="s1", workspace="ws1", admin=True, **options)
+    else:
+        session_manager.restart_session(db, config, name="s1", yes=True, **options)
+
+
+@pytest.mark.parametrize("operation", ["create", "restart"])
+def test_a_launch_receives_the_current_value_of_a_secret_an_owner_or_its_own_feature_names(
+    db: Database, launch: Any, monkeypatch: pytest.MonkeyPatch, operation: str
+) -> None:
+    monkeypatch.setenv("AW_SECRET_HANDED_ON", "handed-on-private")
+    _vm_emits(db, "handed-on")
+    naming = {"token": "feature-token", "emit_secrets": {"OWN": "feature-token", "AUTHORED": "feature-token"}}
+    config = launch.config({"double": naming, "second": {}})
+    if operation == "restart":
+        launch.running_session()
+
+    _launch_session(db, launch, config, operation)
+
+    assert (launch.pane_env["FROM_VM"], launch.pane_env["OWN"]) == ("handed-on-private", "token-private")
+    assert launch.pane_env["AUTHORED"] == "session"
+    second = _invocations()[-1]
+    assert (second.environment["OWN"], second.secrets) == ("token-private", {})
+    owners = (("vm", "box"), ("session", "s1"))
+    stored = "".join(
+        str(item.payload.value)
+        for kind, name in owners
+        for item in db.instance_state.get_applied_slices(kind, name)  # type: ignore[arg-type]
+    )
+    assert "handed-on-private" not in stored and "token-private" not in stored
+
+
+@pytest.mark.parametrize("operation", ["create", "restart"])
+def test_a_launch_whose_owner_changed_while_it_resolved_is_refused_and_touches_nothing(
+    db: Database, launch: Any, monkeypatch: pytest.MonkeyPatch, operation: str
+) -> None:
+    from agentworks.errors import StateConflictError
+    from agentworks.secrets.resolver import Resolver
+
+    monkeypatch.setenv("AW_SECRET_HANDED_ON", "handed-on-private")
+    _vm_emits(db, "handed-on")
+    config = launch.config({"double": {}})
+    if operation == "restart":
+        launch.running_session()
+    resolve = Resolver.resolve
+
+    def resolving(self: Resolver) -> None:
+        resolve(self)
+        _vm_emits(db, "later")
+
+    monkeypatch.setattr(Resolver, "resolve", resolving)
+
+    with pytest.raises(StateError) as refused:
+        _launch_session(db, launch, config, operation)
+    # A restart reports its targets' refusals together, under one error.
+    assert operation == "restart" or isinstance(refused.value, StateConflictError)
+
+    assert "kill" not in launch.events and "tmux_create" not in launch.events and operations() == []
+    assert (db.get_session("s1") is None) == (operation == "create")
+
+
+@pytest.mark.parametrize("operation", ["create", "restart"])
+def test_a_launch_that_needs_a_retired_emitted_secret_names_the_owner_to_reinit(
+    db: Database, launch: Any, operation: str
+) -> None:
+    from agentworks.errors import SecretUnavailableError
+
+    _vm_emits(db, "retired")
+    config = launch.config({"double": {}})
+    if operation == "restart":
+        launch.running_session()
+
+    with pytest.raises(StateError if operation == "restart" else SecretUnavailableError) as refused:
+        _launch_session(db, launch, config, operation)
+
+    # A restart reports its targets' refusals together, so the owner and its repair are in the text.
+    assert "agw vm reinit box" in f"{refused.value} {refused.value.hint}"
+    if operation == "create":
+        assert (refused.value.entity_kind, refused.value.entity_name) == ("vm", "box")
+    assert "kill" not in launch.events and "tmux_create" not in launch.events
+
+
+@pytest.mark.parametrize("named", ["api-key", "private-token"])
+def test_a_session_feature_may_name_only_a_secret_its_own_config_shares(db: Database, launch: Any, named: str) -> None:
+    # The session's own secret, then one the activation has only in its private env.
+    private = {"PRIVATE": {"secret": "private-token"}}
+    config = launch.config({"double": {"env": private, "emit_secrets": {"OWN": named}}})
+    with pytest.raises(StateError):
+        _launch_session(db, launch, config, "create")
+    assert db.get_session("s1") is None and "tmux_create" not in launch.events

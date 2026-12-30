@@ -14,8 +14,8 @@ from agentworks import output
 from agentworks.env.render import render_plaintext
 from agentworks.errors import AgentworksError, StateError, UserAbort
 from agentworks.feature_setup.emission import accepted_emission
-from agentworks.feature_setup.inputs import bind_feature, private_env, render_private_environment
-from agentworks.owner_setup.outcomes import Redactor
+from agentworks.feature_setup.inputs import bind_activations, private_env, render_private_environment
+from agentworks.feature_setup.private_files import private_files_on_vm
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Collection, Mapping
@@ -23,6 +23,7 @@ if TYPE_CHECKING:
     from agentworks.capabilities.feature import Feature
     from agentworks.capabilities.feature.setup import SessionFeatureInvocation
     from agentworks.env.identity import ResourceContext
+    from agentworks.execution.files import Files
     from agentworks.resources.registry import Registry
     from agentworks.schema import CapabilityConfig
 
@@ -32,21 +33,12 @@ def bind_session_features(
 ) -> tuple[Feature, ...]:
     """Validate each of a session's activations and bind it to its feature, in declaration order.
 
-    Refuses a feature whose plugin is disabled, an invalid config and a
-    feature that does not implement the session facet. It mutates nothing
-    and resolves no secret, so it runs before the launch's secret boundary.
+    Refuses what :func:`bind_activations` refuses, a feature that keeps scope
+    files among it. It mutates nothing and resolves no secret, so it runs
+    before the launch's secret boundary.
     """
-    from agentworks.capabilities.activations import validate_activations
-    from agentworks.capabilities.feature.kinds import FEATURE_ACTIVATIONS
-
-    # First, so a bad field is reported under its feature's path in the session's ``features`` map.
-    validate_activations(
-        activations, field=FEATURE_ACTIVATIONS, facet="session", source=("session", session_name), provenance={}
-    )
-    return tuple(
-        bind_feature(registry, name, selected, facet="session", owner_kind="session", owner_name=session_name)
-        for name, selected in activations.items()
-    )
+    bound = bind_activations(registry, activations, facet="session", owner_kind="session", owner_name=session_name)
+    return tuple(bound.values())
 
 
 def validate_session_feature_context(features: tuple[Feature, ...], values: Mapping[str, str]) -> None:
@@ -73,6 +65,7 @@ def run_session_features(
     features: tuple[Feature, ...],
     invocation: SessionFeatureInvocation,
     *,
+    admin_files: Files,
     values: Mapping[str, str],
     context: ResourceContext,
     authored: Collection[str],
@@ -80,10 +73,11 @@ def run_session_features(
     """Run a session's features in declaration order before its launch, and return what they emitted.
 
     ``invocation`` carries the launch's execution, identity, redactor and
-    the composed session env. Each feature receives a copy with its own
-    private env, its own secrets from ``values``, and an environment that
-    holds what the features before it emitted. An emitted name replaces the
-    composed value unless the session's own template authors it
+    the composed session env. ``admin_files`` is the VM admin's access, which
+    only creates the directory private files go in. Each feature receives a
+    copy with its own private env and files, its own secrets from ``values``,
+    and an environment that holds what the features before it emitted. An
+    emitted name replaces the composed value unless the session's own template authors it
     (``authored``). When two features emit one name the later wins, with a
     warning at every launch: a session facet keeps no record to compare a
     collision against.
@@ -117,7 +111,9 @@ def run_session_features(
             private_environment=render_private_environment(feature, values, context, field=_private_env_field(feature)),
         )
         try:
-            emitted = accepted_emission(feature.session_init(call), Redactor(call.secrets.values()))
+            with private_files_on_vm(feature, call, admin_files=admin_files) as paths:
+                emission: object = feature.session_init(replace(call, private_files=paths))
+            emitted = accepted_emission(emission, call.secrets.values(), nameable=feature.shareable_secret_names())
         except UserAbort:
             # The operator stopped it; no feature refused anything.
             raise
@@ -137,7 +133,13 @@ def run_session_features(
                     f"{feature.name} is declared later, so its value is used"
                 )
             emitter[name] = feature.name
-        environment.update({name: value for name, value in emitted.env.items() if name not in authored})
+        environment.update(
+            {
+                name: value if isinstance(value, str) else values[value.secret]
+                for name, value in emitted.env.items()
+                if name not in authored
+            }
+        )
         if emitted.hints:
             hints.append((feature.name, emitted.hints))
     return SessionEmission(environment, frozenset(emitter).difference(authored), tuple(hints))

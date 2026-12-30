@@ -2,7 +2,8 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass, field
+import hashlib
+from dataclasses import dataclass, field, replace
 from typing import TYPE_CHECKING, cast
 
 from agentworks.artifacts.declarations import ArtifactsConfig
@@ -24,6 +25,7 @@ if TYPE_CHECKING:
     from agentworks.harness_setup.model import SetupComponent, SetupFacet
     from agentworks.resources.registry import Registry
     from agentworks.schema import CapabilityConfig
+    from agentworks.secrets.base import SecretDecl
     from agentworks.secrets.orchestration import SecretTarget
 
 _FACET: dict[SetupComponent, SetupFacet] = {
@@ -61,14 +63,11 @@ class SetupInputs:
 
         return setup_environment_target(self.target)
 
-    def secret_names(self, registry: Registry) -> tuple[str, ...]:
-        """Validate authored setup inputs and collect their source-free footprint.
-
-        An ancestor's applied ``env`` may name a secret the config no longer
-        declares, which still resolves by name.
-        """
+    def secret_declarations(self, registry: Registry) -> tuple[SecretDecl, ...]:
+        """Validate authored setup inputs and collect their source-free footprint, which may repeat a secret."""
         from agentworks.capabilities.activations import activation_references, validate_activations
         from agentworks.capabilities.harness_integration.kinds import HARNESS_INTEGRATION_ACTIVATIONS
+        from agentworks.orchestration.secrets import secret_declarations
         from agentworks.secrets.orchestration import compute_needed_secrets
 
         source = (self.kind, self.name)
@@ -82,25 +81,21 @@ class SetupInputs:
                 harness_integration_for(name).require_setup_implementation(
                     facet, owner_kind=self.kind, owner_name=self.name
                 )
-        names = [
-            decl.name
-            for decl in compute_needed_secrets([self.environment_target], registry, allow_transient_auto_declare=True)
-        ]
-        for reference in activation_references(
+        scope = compute_needed_secrets([self.environment_target], registry)
+        references = activation_references(
             self.activations, field=HARNESS_INTEGRATION_ACTIVATIONS, facet=self.facet, source=source, provenance={}
-        ):
-            if reference.kind == "secret":
-                names.append(reference.name)
-        return tuple(dict.fromkeys(names))
+        )
+        own = [reference.name for reference in references if reference.kind == "secret"]
+        return (*scope, *secret_declarations(own, registry))
 
     def environment(self, values: Mapping[str, str], context: ResourceContext, emitted: EmittedEnv) -> dict[str, str]:
         """Render setup's winners and supply its complete managed identity.
 
         ``emitted`` is what features emitted at these scopes. It joins the
-        rendered values only: ``target`` and every hash built from it stay
-        what the operator authored.
+        rendered values only: every hash is built from what the operator
+        authored.
         """
-        return setup_environment(self.target, values, context, emitted)
+        return setup_environment(replace(self.target, emitted=emitted), values, context)
 
     def declaration(self, name: str, config: CapabilityConfig) -> dict[str, JsonValue]:
         """Capture config and each env entry's reference, as the ``env`` record's comparison projects it."""

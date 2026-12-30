@@ -116,18 +116,20 @@ def realize_agent(
         try:
             delete_agent_on_vm(vm, config, linux_user, agent_name=name, logger=log)
         except Exception as cleanup_err:
-            reason = Redactor(setup_values.values()).sanitize(str(cleanup_err))
+            remedy = f" {cleanup_err.hint}" if isinstance(cleanup_err, AgentworksError) and cleanup_err.hint else ""
+            reason = Redactor(setup_values.values()).sanitize(f"{cleanup_err}.{remedy}")
             output.warn(
-                f"rollback during agent create failed: {reason}. "
+                f"rollback during agent create failed: {reason} "
                 f"VM may have residual user/files for '{linux_user}'. "
                 f"Operation log: {log.display_path}"
             )
 
     from agentworks.native_locks import LockRequest, account_entity
-    from agentworks.owner_setup.lifecycle import require_prepared_setup
+    from agentworks.owner_setup.lifecycle import require_prepared_setup, require_setup_secrets_resolved
 
     held.require(LockRequest(exclusive=(account_entity(vm.name, linux_user),)), database_path=db.path)
     require_prepared_setup(db, "agent", name, ("agent",), () if setup_plan is None else (setup_plan,))
+    require_setup_secrets_resolved(db, vm, setup_plan, setup_values)
     # Closing the log writes a "Finished" footer, so the block holds it open
     # until rollback commands are logged. The overlay is reported inside it, so
     # a log that cannot close does not leave a created agent's overlay unreported.

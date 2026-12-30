@@ -65,7 +65,6 @@ def _prepare(
     from agentworks.git_credentials import announce_git_credentials
     from agentworks.instance_specs import render_overlay_outcome
     from agentworks.orchestration.readiness import preflight_all
-    from agentworks.orchestration.secrets import secret_declarations
     from agentworks.ssh_config import sync_ssh_config
     from agentworks.vms import manager as vms
 
@@ -116,7 +115,7 @@ def _prepare(
     }
     for setup in setups:
         if setup.candidate.agent.name not in blocked:
-            resolver.register(secret_declarations(setup.secret_names, setup.candidate.registry))
+            resolver.register(setup.secrets)
     contexts = {}
     for index, setup in enumerate(setups):
         candidate = setup.candidate

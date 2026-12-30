@@ -9,7 +9,7 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING, Protocol
 
-from agentworks.declared_files.prepare import DeclaresFiles
+from agentworks.declared_files.features import DeclaresFiles
 from agentworks.env.applied import DeclaresEnv
 from agentworks.errors import AgentworksError
 

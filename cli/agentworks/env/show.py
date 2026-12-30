@@ -24,6 +24,7 @@ from agentworks.env.render import render_plaintext
 from agentworks.env.view import EnvView, ResolvedEnvRow, RowMark, ScopeStatus, print_scopes, print_table
 from agentworks.errors import StateError, ValidationError
 from agentworks.interpolation import runtime_values
+from agentworks.secrets.base import HandedOnSecretDecl, SecretDecl
 from agentworks.secrets.outcomes import format_outcome
 from agentworks.secrets.policy import require_exact_tty_interaction_policy
 
@@ -375,12 +376,12 @@ def _build_resource_context(ctx: _ResolvedContext, registry: Registry) -> Resour
 def _reveal_values(
     config: Config,
     registry: Registry,
-    merged: dict[str, EnvEntry],
+    candidates: Iterable[SecretDecl],
     *,
     reveal: bool,
     interaction: TtyInteractionPolicy,
 ) -> tuple[dict[str, str], dict[str, str]]:
-    """Resolve every secret referenced by ``merged`` when revealing.
+    """Resolve every secret in ``candidates`` when revealing; its configured declaration, if any, replaces it.
 
     Returns ``(values, errors)`` keyed by secret name: ONE batched
     resolve for every referenced secret (deduped by name; several env
@@ -394,7 +395,6 @@ def _reveal_values(
     if not reveal:
         return {}, {}
     from agentworks.resources.access import secret_decls
-    from agentworks.secrets import SecretDecl
     from agentworks.secrets.outcomes import ResolutionStatus
     from agentworks.secrets.resolve import active_sources, resolve_partial_for_reveal
 
@@ -402,12 +402,11 @@ def _reveal_values(
     sources = active_sources(config, registry)
     needed: list[SecretDecl] = []
     seen: set[str] = set()
-    for entry in merged.values():
-        name = entry.secret
-        if name is None or name in seen:
+    for decl in candidates:
+        if decl.name in seen:
             continue
-        seen.add(name)
-        needed.append(decls.get(name) or SecretDecl(name=name, description=""))
+        seen.add(decl.name)
+        needed.append(decls.get(decl.name) or decl)
     if not needed:
         return {}, {}
 

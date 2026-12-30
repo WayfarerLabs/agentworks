@@ -85,7 +85,7 @@ def create_agent(
     from agentworks.env.applied import applied_scopes, planned_table
 
     # Declared files that cannot all be applied refuse before anything prompts or resolves.
-    agent_files_plan = files_plan("agent", layered_agent_tmpl)
+    agent_files_plan = files_plan(registry, "agent", name, layered_agent_tmpl)
     agent_env = planned_table(layered_agent_tmpl)
     vm = _require_vm(db, vm_name)
     from agentworks.resources.live_publish import project_agent_live_resource

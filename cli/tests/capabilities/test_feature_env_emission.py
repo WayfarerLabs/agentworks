@@ -12,6 +12,7 @@ from agentworks.agents.templates import ResolvedAgentTemplate
 from agentworks.db import AppliedStateKey, SessionMode, VersionedPayload
 from agentworks.env.applied import ScopeTable, applied_scopes
 from agentworks.env.record import EnvRecord, write_env
+from agentworks.env.entry import SecretEnvEntry
 from agentworks.errors import StateError
 from agentworks.execution.oplog import OperationLogFile as _RealOperationLogFile
 from agentworks.feature_setup.model import FeatureRecord, FeatureSetupState
@@ -47,7 +48,7 @@ __all__ = ["doubles", "harness_calls", "native", "parent", "registry", "vm"]
 pytestmark = pytest.mark.usefixtures("vm_access_recorder", "doubles")
 
 
-def _emitting(component: str, feature: str = "double", **env: str) -> FeatureRecord:
+def _emitting(component: str, feature: str = "double", **env: str | SecretEnvEntry) -> FeatureRecord:
     return FeatureRecord(component=component, feature=feature, config={}, complete=True, emitted_env=env)  # type: ignore[arg-type]
 
 
@@ -139,7 +140,7 @@ def test_a_fresh_owner_composes_the_vms_emission_and_its_own_and_reads_as_curren
         return evaluate_setup(db, plan.harness, "shell", vm=vm, access=Mock(), remediation="repair").status
 
     assert status() == "current"
-    _write(db, "vm", vm.name, _emitting("vm", FROM_VM="changed"))
+    _write(db, "vm", vm.name, _emitting("vm", FROM_VM=SecretEnvEntry(secret="handed-on")))
     assert status() == "current"
 
 
@@ -268,7 +269,7 @@ def test_session_evidence_is_built_from_authored_env_whatever_its_ancestors_emit
         return inputs.declaration("shell", _SHELL["shell"]), launched["NAME"]
 
     before, value_before = observed()
-    _write(db, "agent", "agent", _emitting("agent", NAME="emitted", NEW="x"))
+    _write(db, "agent", "agent", _emitting("agent", NAME="emitted", NEW=SecretEnvEntry(secret="handed-on")))
     after, value_after = observed()
     # The launch env moved with the emission; the evidence a session is judged stale by did not.
     assert (value_before, value_after) == ("authored-on-vm", "emitted")

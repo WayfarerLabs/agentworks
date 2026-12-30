@@ -34,7 +34,7 @@ spec:
   features:
     azure:
       auth:
-        method: service-principal
+        method: client-secret
         tenant: 00000000-0000-0000-0000-000000000000
         client_id: 11111111-1111-1111-1111-111111111111
         client_secret: azure-agent-sp
@@ -86,8 +86,8 @@ A session feature differs from the other facets in four ways:
   failed create. On start and restart the session is left as it was, still running if it was
   running.
 - **Its secrets are resolved at every launch.** A secret named in a session feature's config or
-  private `env` is asked for each time the session starts. Keep a long-lived secret in a `user`
-  feature and use a session feature for short-lived ones.
+  private `env` or `files` is asked for each time the session starts. Keep a long-lived secret in a
+  `user` feature and use a session feature for short-lived ones.
 
 Several sessions of one user can launch at the same time, so a session feature may run concurrently
 with itself. On a restart it runs while the previous run of the session is still up.
@@ -116,11 +116,13 @@ it is not part of the VM's, user's or workspace's env, so sessions, harness inte
 features and the same feature's other facets never receive it. A name beginning `AGENTWORKS_` has no
 effect there.
 
-What Agentworks does with a secret named in a private `env` block or in a feature's own config:
+What Agentworks does with a secret named in a private `env` or `files` block or in a feature's own
+config:
 
 - It resolves the secret only in an operation that runs that facet.
 - It delivers the value only to that activation.
-- It never stores the value. The applied record keeps the activation's config without `env`.
+- It never stores the value. The applied record keeps the activation's config without `env` and
+  `files`.
 - It redacts the value from the operation's log and from failure messages.
 
 What it cannot do:
@@ -132,12 +134,85 @@ What it cannot do:
 A plaintext value in a private `env` block is ordinary configuration. It is stored and shown
 wherever the owner's declaration is shown.
 
+## Feature private files
+
+Some tools read a credential or a setting from a file rather than from the environment. Every facet
+config accepts a `files` block for them:
+
+```yaml
+spec:
+  features:
+    example:
+      files:
+        key: { secret: example-key }
+        settings.toml:
+          text: |
+            region = "north"
+```
+
+Each entry is `text` or `secret`, in the form a scope's `files` entry has, with an optional `mode`
+that is `0600` when you omit it. The key is a name the feature looks the file up by, not a path:
+`agw resource explain feature/NAME` or the feature's own documentation says which names it reads. As
+with private `env`, only that one activation receives them.
+
+The files are on the VM only while the feature runs. Agentworks writes them just before, in a new
+directory under `/run/agentworks/feature-files/<user>` that only that user and root can enter, and
+removes the directory when the feature finishes, fails or is interrupted. For a file that must stay,
+see [Files a feature keeps](#files-a-feature-keeps).
+
+Debian mounts `/run` so that nothing on it can be executed directly, whatever the file's `mode`. A
+feature runs a private script through its interpreter, such as `sh`.
+
+What that protects, and what it does not:
+
+- `/run` is held in memory, so the files are not written to a filesystem on disk. If the VM has
+  swap, their content can reach it.
+- Other processes of the same Linux user, that user's sessions included, can read the files while
+  the feature runs. A tool may also copy what it is given.
+- If your workstation or the connection is lost while the feature runs, if you close the terminal or
+  kill the command, or if the removal fails, the directory stays until the VM restarts, readable by
+  that user. Deleting an agent removes what is left of its own, and stops, keeping the agent, if it
+  cannot. A failed removal after a run warns with the path, so you can delete it yourself.
+- `text` is ordinary configuration, shown wherever the owner's declaration is shown. Use `secret`
+  for a credential.
+
+Removing an activation gives its last run, which undoes the setup, neither the private `env` nor the
+private files.
+
+## Files a feature keeps
+
+Some of what a feature is given must stay after it runs: the Azure CLI, for example, stores the path
+of a client certificate and reads the file again whenever it needs a token. A `vm` or `user` feature
+can keep such files at its owner's scope. They come from the feature's config, so you name the
+secret once, on the feature, and `agw resource explain feature/NAME` says what is kept and where.
+
+From then on they are declared files like those in the template's own `files` map:
+
+- They are written before the feature runs, at create and at every reinit, so a rotated secret
+  reaches the file at the owner's next reinit.
+- `agw vm describe` and `agw agent describe` list them with the feature that declared them, and
+  compare them with what was last applied. A command that uses the owner warns while a change to
+  them is pending.
+- Removing the activation removes them at the owner's next reinit, before the feature undoes the
+  rest of its setup. A file that was edited or replaced on the VM since Agentworks wrote it is left
+  in place with one warning, and is no longer tracked, so remove it yourself.
+- An entry you author for the same path in the template's `files` replaces the feature's. Two
+  features that keep a file at one path are refused, as are paths that nest.
+
+A kept file that holds a secret rests on the VM for as long as the activation does, readable by its
+owner and so by every session that runs as that user. It is never in a session's environment, and
+Agentworks' records and output name the secret, never its value.
+
+If a feature's plugin is disabled or its config is no longer valid, describe shows the owner's files
+as `unverifiable`, those you authored included, and names the feature in a `feature-unavailable`
+issue. Nothing is removed.
+
 ## Emitted environment
 
 A facet can hand env back to its own scope: a `vm` facet to the VM, a `user` facet to that admin or
-agent, a `workspace` facet to the workspace. Emitted values are literal text, never secrets.
-Agentworks stores them with the owner's feature setup record and adds them wherever that scope's env
-is used:
+agent, a `workspace` facet to the workspace. An emitted value is literal text, or the name of one of
+the secrets you gave that activation (see [Emitted secrets](#emitted-secrets)). Agentworks stores
+them with the owner's feature setup record and adds them wherever that scope's env is used:
 
 - features declared later on the same owner, and the owner's harness integrations, in the same
   create or reinit;
@@ -158,7 +233,9 @@ How long an emitted value lasts:
 
 - Each successful run of the facet replaces what it emitted before.
 - A failed run keeps the last emitted value until the owner is repaired. If the facet failed after
-  changing something, that value may be out of date.
+  changing something, that value may be out of date. The exception is a feature that
+  [keeps files](#files-a-feature-keeps): when its config changed, a reinit replaces its files first,
+  so what it emitted before is withdrawn as that reinit starts, until a run succeeds.
 - Removing the activation removes its env at the owner's next create or reinit, even if the
   retirement itself stays pending.
 - A workspace facet runs once, so its env is fixed when the workspace is created.
@@ -169,15 +246,39 @@ How long an emitted value lasts:
 Agentworks refuses an emitted name it manages itself (`AGENTWORKS_*`) and an emitted value that
 equals one of the secrets you gave the feature. It cannot recognize a credential a tool generated,
 so a feature's author is responsible for emitting none: treat emitted env as visible to everything
-that runs in the scope. Emitted env does not change which secrets an operation resolves: a secret
-you authored is still resolved, and may still prompt, when an emitted value of the same name at an
-inner scope is the one used.
+that runs in the scope. A secret you authored is still resolved, and may still prompt, when an
+emitted value of the same name at an inner scope is the one used.
 
 If an owner's feature setup record cannot be read (it is damaged, or a newer release wrote it),
 sessions, exec, shells and panes that would receive that owner's env refuse with an error naming the
 owner, because the env its setup relies on is unknown. For a VM's record that is everything on the
 VM, including creating an agent or a workspace there. `agw env show` still shows authored env, with
 a warning. Run `agw doctor` to inspect the record.
+
+### Emitted secrets
+
+A feature can hand on a secret you named in one of its settings, when the owner's workloads need the
+same credential the feature does. It can never hand on one you named only in its private `env` or
+`files`. You declare the secret once, on the feature. Agentworks stores the secret's name, never its
+value, and treats it as an entry you authored with `{ secret: NAME }`:
+
+- Every command that uses the owner's env resolves the current value, and may prompt for it. A
+  rotated value reaches the next session, exec, shell or pane with no reinit. A running session
+  keeps the value it launched with.
+- The value is in the environment of everything that runs in that scope, unlike a feature's private
+  `env`. The feature's documentation says which secrets it hands on.
+- `agw env show` shows the feature and the secret's name. The value is shown only with `--resolve`.
+- A name whose secret you no longer declare is still looked up in your secret sources. When none
+  supplies it, commands that need the owner's env refuse, naming the owner whose feature handed it
+  on; a prompt for it says the same. If you retired the secret, do not supply it: run
+  `agw vm reinit NAME` or `agw agent reinit NAME` for that owner, which does not ask for it and
+  replaces the entry.
+- A failed run keeps an emitted secret only while the feature's settings still name it.
+- A workspace feature cannot emit a secret, because nothing runs it again to replace one.
+
+If an owner's setup changes while another command is resolving secrets, that command can find that
+it now needs a secret it did not ask for. It refuses and asks to be run again. Creating an agent or
+a workspace and reinitializing an agent refuse this way before they change the VM.
 
 ## Emitted hints
 
@@ -198,9 +299,9 @@ workarounds.
 
 - A hint you declare on the same owner under the same name replaces the emitted one. Between two
   features, the one declared later wins, and the operation warns when their texts differ.
-- A hint has the lifetime of emitted env: each successful run replaces it, a failed run keeps the
-  last one until the owner is repaired, and removing a `vm` or `user` activation removes it at the
-  owner's next create or reinit. Sessions pick up the change at their next launch. A workspace's
+- A hint has the lifetime of emitted env: each successful run replaces it, a failed run keeps or
+  withdraws the last one by the same rule, and removing a `vm` or `user` activation removes it at
+  the owner's next create or reinit. Sessions pick up the change at their next launch. A workspace's
   emission is fixed when the workspace is created, so removing a workspace activation afterwards
   does not remove its hint.
 - `agw artifact show` lists an emitted hint with the feature that produced it, as `feature/NAME`.
@@ -217,7 +318,8 @@ partial setup. Repair the cause and run `agw vm reinit NAME` or `agw agent reini
 has no reinit, so inspect it before deciding whether to recreate it.
 
 Removing a `vm` or `user` activation retires it at the owner's next create or reinit: the feature
-undoes what it set up, and its record is removed. Two cases differ:
+undoes what it set up, and its record is removed. A system package a feature installed stays, since
+other users of the VM may rely on it; the feature stops updating it. Two cases differ:
 
 - A retirement that cannot run stays pending with a warning and does not fail the command. This
   happens when the feature's plugin is disabled, when its recorded config no longer fits the

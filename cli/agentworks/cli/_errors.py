@@ -10,6 +10,8 @@ from typing import TYPE_CHECKING
 
 import typer
 
+from agentworks.secrets.redaction import redact_resolved
+
 if TYPE_CHECKING:
     from pathlib import Path
 
@@ -34,11 +36,11 @@ def echo_hint(exc: BaseException) -> None:
             hints.append(hint)
         current = current.__cause__
     for hint in hints:
-        typer.echo(f"  Hint: {hint}", err=True)
+        typer.echo(f"  Hint: {redact_resolved(hint)}", err=True)
 
 
 def record_unhandled_error(exc: BaseException) -> Path | None:
-    """Append the traceback + invocation context to the error log. Best-effort.
+    """Append the traceback + invocation context to the error log, redacted. Best-effort.
 
     Returns the log path on success, or None if writing failed (the user's
     one-line error message takes precedence over the persisted traceback).
@@ -58,15 +60,19 @@ def record_unhandled_error(exc: BaseException) -> Path | None:
     log_path = log_dir / "error.log"
 
     ts = datetime.datetime.now(datetime.UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
-    tb = "".join(traceback.format_exception(type(exc), exc, exc.__traceback__))
+    tb = "".join(traceback.format_exception(exc))
     argv = shlex.join(sys.argv)
     try:
         log_dir.mkdir(parents=True, exist_ok=True)
-        with log_path.open("a", encoding="utf-8") as f:
+        with log_path.open("a", encoding="utf-8", errors="replace") as f:
             f.write(f"\n{'=' * 72}\n")
             f.write(f"{ts}\n")
-            f.write(f"argv: {argv}\n\n")
-            f.write(tb)
+            f.write(redact_resolved(f"argv: {argv}\n\n{tb}"))
     except OSError:
         return None
     return log_path
+
+
+def print_traceback(exc: BaseException) -> None:
+    """Print the traceback on stderr, redacted, for debug mode."""
+    typer.echo(redact_resolved("".join(traceback.format_exception(exc))), err=True, nl=False)

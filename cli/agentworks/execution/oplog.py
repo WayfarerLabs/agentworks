@@ -34,7 +34,7 @@ from typing import TYPE_CHECKING
 from agentworks.execution.requests import Command, Script
 from agentworks.execution.results import Completed, NotDelivered
 from agentworks.path_rendering import format_host_path
-from agentworks.secrets.redaction import secret_redaction_forms
+from agentworks.secrets.redaction import redact_resolved, secret_redaction_forms
 
 if TYPE_CHECKING:
     from agentworks.execution.requests import RunRequest
@@ -159,7 +159,8 @@ class OperationLogFile:
         return self._secrets
 
     def sanitize(self, text: str) -> str:
-        """``text`` with every form of every registered secret replaced by ``[REDACTED]``."""
+        """``text`` with every form of every secret this log or the CLI's invocation knows replaced."""
+        text = redact_resolved(text)
         for secret in self._redact:
             text = text.replace(secret, "[REDACTED]")
         return text
@@ -221,10 +222,10 @@ class OperationLogFile:
     def _write(self, text: str) -> None:
         # Every byte that reaches the file handler passes through this choke
         # point. The guarantee covers the complete redaction set supplied at
-        # construction, even when a caller passes those values in raw text.
-        # It cannot cover a secret the caller failed to register before the
-        # first incremental write. Raw and shell-quoted forms are registered
-        # together, and late registration is intentionally unsupported.
+        # construction, even when a caller passes those values in raw text,
+        # and under the CLI every secret resolved before the write. Raw and
+        # shell-quoted forms are registered together, and late registration
+        # is intentionally unsupported.
         #
         # Keep the sanitized LogRecord and transient FileHandler together in
         # this function. CodeQL's clear-text-storage query recognizes this

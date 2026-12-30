@@ -31,7 +31,8 @@ from agentworks.execution.access import Admin, Agent
 from agentworks.feature_setup.dispatch import run_feature_setup
 from agentworks.feature_setup.hints import capture_with_emitted_hints
 from agentworks.feature_setup.inputs import FeatureInputs
-from agentworks.feature_setup.model import EMITTED_SCOPE
+from agentworks.feature_setup.model import EMITTED_SCOPE, FeatureSetupState
+from agentworks.feature_setup.scope_files import scope_files_changed
 from agentworks.feature_setup.state import read_feature_setup, write_feature_setup
 from agentworks.harness_setup.dispatch import run_setup
 from agentworks.harness_setup.inputs import SetupInputs
@@ -39,7 +40,7 @@ from agentworks.harness_setup.state import read_native_setup, write_native_setup
 from agentworks.linux_users import managed_home
 from agentworks.owner_setup.outcomes import AppliedSetup, Redactor
 from agentworks.package_sources import PackageCapture
-from agentworks.secrets.orchestration import SecretTarget
+from agentworks.secrets.orchestration import SecretTarget, require_targets_resolved
 from agentworks.vms.sites import site_platform_name
 
 if TYPE_CHECKING:
@@ -55,11 +56,12 @@ if TYPE_CHECKING:
     from agentworks.execution.files import Files
     from agentworks.execution.requests import RunRequest
     from agentworks.execution.results import Result
-    from agentworks.feature_setup.model import FeatureComponent
+    from agentworks.feature_setup.model import FeatureComponent, FeatureRecord
     from agentworks.native_locks import NativeLockSet
     from agentworks.owner_setup.outcomes import SetupFailure
     from agentworks.resources.registry import Registry
     from agentworks.schema import CapabilityConfig
+    from agentworks.secrets.base import SecretDecl
     from agentworks.secrets.resolver import Resolver
     from agentworks.vms.admin import AdminConfig
     from agentworks.vms.templates import ResolvedVMTemplate
@@ -93,18 +95,36 @@ class OwnerSetupPlan:
     features: FeatureInputs | None
     harness: SetupInputs | None
 
-    def secret_names(self, registry: Registry) -> tuple[str, ...]:
-        """Validate both parts' authored inputs and collect their source-free footprint."""
-        names = [
-            *(() if self.features is None else self.features.secret_names(registry)),
-            *(() if self.harness is None else self.harness.secret_names(registry)),
-        ]
-        return tuple(dict.fromkeys(names))
+    def secret_declarations(self, registry: Registry) -> tuple[SecretDecl, ...]:
+        """Validate both parts' authored inputs and collect their source-free footprint, each secret once."""
+        found = (
+            *(() if self.features is None else self.features.secret_declarations(registry)),
+            *(() if self.harness is None else self.harness.secret_declarations(registry)),
+        )
+        by_name: dict[str, SecretDecl] = {}
+        for decl in found:
+            by_name.setdefault(decl.name, decl)
+        return tuple(by_name.values())
 
     def register(self, resolver: Resolver, registry: Registry) -> None:
         """Join the operation's eager resolution before mutation or log creation."""
-        for name in self.secret_names(registry):
-            resolver.register_name(name)
+        resolver.register(self.secret_declarations(registry))
+
+    def declared(self) -> OwnerSetupPlan:
+        """This plan without its ancestors' emission, for comparing what the operator declared.
+
+        Emission is no declaration, and setup composes with what the records
+        hold when it runs (:func:`require_setup_secrets_resolved`).
+        """
+
+        def authored(target: SecretTarget) -> SecretTarget:
+            return replace(target, emitted=EmittedEnv())
+
+        return replace(
+            self,
+            features=None if self.features is None else replace(self.features, target=authored(self.features.target)),
+            harness=None if self.harness is None else replace(self.harness, target=authored(self.harness.target)),
+        )
 
     def validate_context(self, registry: Registry, values: Mapping[str, str]) -> None:
         """Check every authored plaintext env this plan renders before any secret resolves."""
@@ -225,6 +245,61 @@ def require_prepared_setup(
         )
 
 
+def require_setup_secrets_resolved(
+    db: Database, vm: VMRow, plan: OwnerSetupPlan | None, values: Mapping[str, str]
+) -> None:
+    """Under the held lock set and before the first change, refuse a plan whose env now needs an unresolved secret.
+
+    For an agent's or a workspace's plan. The VM's record may have been
+    rewritten since the plan was prepared, and setup composes with what it
+    holds now. The owner's own record does not count: its features replace
+    it, and can name only secrets the plan registered. This refreshes only
+    the emitted layer; the command's comparison of
+    :func:`agentworks.recheck.layer_inputs` guards the authored ones.
+    """
+    if plan is None:
+        return
+    # Every plan of these owners has a harness part, and both parts hold one target.
+    assert plan.harness is not None
+    require_targets_resolved(
+        [replace(plan.harness.environment_target, emitted=_vm_emitted(db, vm))],
+        values,
+        entity_kind=plan.kind,
+        entity_name=plan.name,
+        message=f"setup of {plan.kind} '{plan.name}' now needs a secret this command did not resolve",
+    )
+
+
+def withdraw_outdated_emissions(
+    db: Database, registry: Registry, plans: tuple[OwnerSetupPlan, ...], *, operation: str
+) -> None:
+    """Under the held lock set and before the first change, end each recorded emission the operation will outdate.
+
+    The files step runs before any feature does, so an operation that stops
+    in between would otherwise leave a record that emits an identity or a
+    path whose file is replaced or gone. A dropped activation's emission
+    ends here, and so does that of a feature that keeps scope files under a
+    changed config (:func:`scope_files_changed`). The record is incomplete
+    until its feature's next init or retirement settles it.
+    """
+    for plan in plans:
+        inputs = plan.features
+        if inputs is None:
+            continue
+        state = read_feature_setup(db, inputs.kind, inputs.name)
+        bound = inputs.bind(registry)
+        records: list[FeatureRecord] = []
+        for record in state.records:
+            if record.component == inputs.component:
+                feature = bound.get(record.feature)
+                if feature is None or scope_files_changed(inputs, feature, record):
+                    record = record.model_copy(update={"complete": False, "emitted_env": {}, "emitted_hints": {}})
+            records.append(record)
+        withdrawn = FeatureSetupState(records=tuple(records))
+        if withdrawn != state:
+            write_feature_setup(db, inputs.kind, inputs.name, withdrawn, operation=operation)
+
+
 def read_applied_setup(db: Database, kind: InstanceKind, name: str) -> AppliedSetup:
     """An existing owner's recorded setup, from both engines' slices."""
     return AppliedSetup(read_feature_setup(db, kind, name), read_native_setup(db, kind, name))
@@ -272,7 +347,9 @@ def prepare_vm_setup(
                 "admin",
                 features=admin.active_features,
                 harness_integrations=admin.active_harness_integrations,
-                scope=SecretTarget(vm=template.env, admin=admin.env),
+                # The VM's recorded emission is not collected: this operation replaces it before the
+                # admin's setup reads it, and what it holds then names secrets the VM's plan registers.
+                target=lambda: SecretTarget(vm=template.env, admin=admin.env, emitted=EmittedEnv()),
                 artifacts=admin.artifacts,
                 operation=operation,
             ),
@@ -416,6 +493,7 @@ def _apply(
     vm: VMRow,
     access: VMAccess,
     files: Files,
+    admin_files: Files,
     context: ResourceContext,
     ancestors: EmittedEnv,
     feature: Callable[[_Execution], FeatureInvocation],
@@ -438,6 +516,9 @@ def _apply(
     component's. The harness integrations also receive what this
     component's own features emitted, in this run or as their records keep it.
 
+    ``admin_files`` is the VM admin's access, for what a feature's private
+    files need created as root; no invocation carries it.
+
     ``reserved`` holds the absolute paths of the owner's declared files,
     which setup leaves alone.
     """
@@ -452,6 +533,7 @@ def _apply(
             feature(
                 _Execution(vm=vm, access=access, files=files, environment={}, redactor=redactor, reserved=reserved)
             ),
+            admin_files=admin_files,
             values=values,
             context=context,
             ancestors=ancestors,
@@ -473,7 +555,7 @@ def _apply(
     if harness_inputs is not None:
         # A component without feature inputs has no feature records, so nothing emitted of its own.
         own = {} if feature_state is None else feature_state.emitted_env(plan.component)
-        emitted = ancestors.with_scope(EMITTED_SCOPE[plan.component], own)
+        emitted = ancestors.with_scope(EMITTED_SCOPE[plan.component], own, owner=(plan.kind, plan.name))
         harness_state = run_setup(
             db,
             registry,
@@ -550,6 +632,7 @@ def apply_vm_setup(
             vm=vm,
             access=files.access,
             files=files,
+            admin_files=files,
             context=context,
             # The admin's VM layer is what the VM facet's features emitted, in this run included.
             ancestors=EmittedEnv() if for_vm else _vm_emitted(db, vm),
@@ -602,6 +685,7 @@ def apply_agent_setup(
         vm=vm,
         access=access,
         files=access.files(),
+        admin_files=execution.vm_access(vm, config, Admin(), log=logger.record).files(),
         context=context,
         ancestors=_vm_emitted(db, vm),
         feature=lambda shared: UserFeatureInvocation(**shared, **user),
@@ -647,6 +731,7 @@ def apply_workspace_setup(
         workspace_dir=root,
     )
     access = execution.vm_access(vm, config, Admin(), log=logger.record)
+    files = access.files()
     workspace = _WorkspaceIdentity(workspace_name=plan.name, root=root, linux_group=linux_group)
     return _apply(
         db,
@@ -654,7 +739,8 @@ def apply_workspace_setup(
         plan,
         vm=vm,
         access=access,
-        files=access.files(),
+        files=files,
+        admin_files=files,
         context=context,
         ancestors=_vm_emitted(db, vm),
         feature=lambda shared: WorkspaceFeatureInvocation(**shared, **workspace),

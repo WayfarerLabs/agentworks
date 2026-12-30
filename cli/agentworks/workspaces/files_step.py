@@ -98,7 +98,7 @@ def resolve_repair_binding(db: Database, registry: Registry, workspace: Workspac
         return HeldPreparation(error)
 
 
-def prepare_repair_files(binding: RepairBinding) -> RepairFiles:
+def prepare_repair_files(registry: Registry, workspace_name: str, binding: RepairBinding) -> RepairFiles:
     """Plan and capture the files ``binding`` declares, holding any failure for the files step.
 
     An ``AgentworksError`` (merged keys that nest, a source that cannot be
@@ -108,7 +108,7 @@ def prepare_repair_files(binding: RepairBinding) -> RepairFiles:
     if isinstance(binding, (UnresolvedBinding, HeldPreparation)):
         return binding
     try:
-        return prepare_files(files_plan("workspace", binding))
+        return prepare_files(files_plan(registry, "workspace", workspace_name, binding))
     except AgentworksError as error:
         return HeldPreparation(error)
 

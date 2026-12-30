@@ -1,6 +1,6 @@
 # 29. Features: One Capability Kind With Facets, Private Inputs, and Its Own Retirement Operation
 
-Date: 2026-12-10
+Date: 2026-12-10 (amended 2026-12-24)
 
 ## Status
 
@@ -45,22 +45,56 @@ activation's block and hands it to that facet's invocation as `private_environme
 mapping from the `environment` the facet inherits from its scope. `request_environment()` forwards
 the scope environment only, so a feature that wants a private value in a remote process passes it
 explicitly. A feature may also declare typed secret fields in its config, delivered by secret name.
+Every facet config has a `files` block too, for tools that read their input from a path: its files
+are on the VM only while the operation runs, and the invocation's `private_files` gives their paths
+(bounds in [ADR 0028](0028-secret-files-at-rest-at-their-scope.md)).
 
 The boundary core guarantees for a secret-backed private value: it is resolved only by an operation
 that runs that facet, delivered only to that activation, never stored (the applied record holds the
-config without `env`), and present in the operation log's redaction set, which every owning
-operation now builds from every value it resolved. A plaintext private value is ordinary
+config without `env` and `files`), and present in the operation log's redaction set, which every
+owning operation now builds from every value it resolved. A plaintext private value is ordinary
 configuration.
 
 The boundary core does not provide: isolation from other processes running as the same Linux user
 while the facet runs, or control over what a tool does with what it is given.
+
+### What must outlast a run is kept as the owner's declared files
+
+Some tools store a file's path and read the file again on every use, so a feature that signs such a
+tool in is given something its owner's workloads need too. `scope_files()` returns those files,
+derived from the activation's config alone, and core joins them to the owner's own `files`
+declaration for the VM, the admin or an agent. The files step then places, records, compares and
+removes them like any other, with the feature as the declaring layer. They are in place before the
+init operation runs and gone before the retire operation does. An authored entry at the same path
+wins, as authored env does over emitted env. A workspace or session activation may keep none, since
+no operation runs a workspace's features again and a session has no `files`.
+
+A secret among them rests on the VM while the activation lasts, within the bounds of
+[ADR 0028](0028-secret-files-at-rest-at-their-scope.md).
+
+### A secret is handed on by name
+
+Workloads can also need a credential in their environment. An emitted env entry is therefore a
+literal, or the name of a secret that a config field outside the activation's private `env` and
+`files` names: what those hold is for the facet's run alone. Only the name is stored. Each command
+that composes the owner's env resolves the current value with its other secrets, so a rotation needs
+no reinit and no record holds a value. A literal equal to one of the activation's own secrets is
+refused.
+
+A stored name can outlive the secret it names. An owner's reinit therefore never collects its own
+previous emission, so a retired secret cannot block the operation that replaces it, and a failed
+feature keeps only the names its activation may still hand on. A command that cannot supply such a
+secret names the emitting owner and the reinit that replaces the entry. A workspace facet may name
+none, since no operation would ever replace one. A command that finds a name it did not resolve,
+because the record changed while it was resolving, refuses as a conflict and is run again.
 
 ### A feature retires through its own operation
 
 A feature that implements `vm_init` or `user_init` must implement `vm_retire` or `user_retire`;
 registration refuses an init without its retire. When an owner drops an activation that has a
 record, the next owning operation calls the retire operation with the config that was last recorded,
-after the owner's remaining features have run. A retirement receives no private env and no secrets.
+after the owner's remaining features have run. A retirement receives no private env, no private
+files and no secrets.
 
 A retirement that cannot run (its plugin is disabled, its recorded config no longer fits the
 feature's model, or a later version of the feature has no retire operation for the facet) stays
@@ -111,8 +145,17 @@ feature's setup is an imperative effect, whose undo is a different action and ge
   to the VM if an init that fails removes what that attempt added, which is a rule authors follow
   and core cannot check.
 
+- **A failed change can take the earlier setup down with it.** Files kept at the scope are replaced
+  before the init runs, so when a changed config fails, what the earlier one set up may no longer
+  work. Core withholds the earlier emission in that case rather than advertise it.
+
 ## Alternatives considered
 
+- **An operator setting that keeps a private input at the scope.** Rejected: whether a tool reads a
+  file again is a fact about the tool, which the feature's author knows. An operator who wants a
+  file at the scope regardless can declare it there.
+- **A feature writing its own lasting files.** Rejected: each would need its own placement checks,
+  records, rotation, inspection and removal, which declared files already have.
 - **Independent features per level** (`vm-feature`, `user-feature`, `workspace-feature`). Rejected:
   coupled setup would be split across unrelated capabilities and would need inter-feature
   dependencies from the first use.
@@ -134,14 +177,15 @@ feature's setup is an imperative effect, whose undo is a different action and ge
 - Vm, admin, agent and workspace templates carry a `features` map, and stored instance specs accept
   it.
 - A new applied-state slice, `feature-setup`, records each feature's completion, pending retirement,
-  reported reasons, applied config and emitted env. Describe, doctor and VM backup handle it.
+  reported reasons, applied config, and emitted env and hints. Describe, doctor and VM backup handle
+  it.
 - `owner_setup` is the one place that composes an owner's features and harness integrations.
 - A setup failure names its entry as `<kind>/<name>`, since a feature and an integration may share a
   name.
 - A facet's return value can carry env and hints for its scope. Emitted env is stored in the
   feature's record and composed one step below the authored env of the same scope, only where values
-  are rendered and in `agw env show`. A `SecretTarget` stays authored-only, so emitting never makes
-  an owner read as stale and never changes which secrets an operation resolves. Emitted hints are
+  are rendered and in `agw env show`. A `SecretTarget` holds it beside the authored tables, which
+  alone feed declaration hashes, so emitting never makes an owner read as stale. Emitted hints are
   stored in the same record and joined to the owner's captured artifact inputs with the feature as
   producer, so harness integrations handle them as declared hints; a declared hint of the same name
   wins.

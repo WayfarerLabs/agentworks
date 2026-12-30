@@ -9,6 +9,7 @@ from agentworks.db import Database
 from agentworks.env import EnvEntry, SecretEnvEntry
 from agentworks.env.record import EnvRecord, RecordedVar, write_env
 from agentworks.sessions import manager
+from tests.secret_target_support import authored_target
 
 
 def register_workload_secret(db: Database, monkeypatch: pytest.MonkeyPatch, *, name: str, value: str) -> None:

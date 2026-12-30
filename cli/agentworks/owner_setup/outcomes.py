@@ -8,7 +8,7 @@ from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
 from agentworks.errors import AgentworksError, ConfigError, ConnectivityError, ExternalError, StateError
-from agentworks.secrets.redaction import secret_redaction_forms
+from agentworks.secrets.redaction import redaction_patterns
 from agentworks.terminal import sanitize_fact_line
 
 if TYPE_CHECKING:
@@ -40,12 +40,13 @@ def normalize_setup_diagnostic(text: str, *, preserve_lines: bool = False) -> st
 def sanitize_setup_diagnostic(text: str, *, redactions: Iterable[str] = ()) -> str:
     """Bound a setup diagnostic to one terminal-safe line and 2 KiB of UTF-8.
 
-    Only the explicit ``redactions`` are redacted, matching their raw and
-    normalized representations before truncation. Render persisted older
-    diagnostics through the same boundary without rewriting state.
+    The explicit ``redactions`` are redacted, matching their raw and
+    normalized representations before truncation, and under the CLI every
+    secret the invocation resolved. Render persisted older diagnostics
+    through the same boundary without rewriting state.
     """
-    patterns = {form for value in redactions for form in secret_redaction_forms(value)}
-    for pattern in sorted(patterns, key=len, reverse=True):
+    patterns = redaction_patterns(redactions)
+    for pattern in patterns:
         text = text.replace(pattern, "[REDACTED]")
     text = normalize_setup_diagnostic(text)
     normalized = {normalize_setup_diagnostic(pattern) for pattern in patterns}
@@ -135,10 +136,6 @@ class Redactor:
     def including(self, values: Iterable[str]) -> Redactor:
         """A redactor that also redacts ``values``."""
         return Redactor((*self._values, *values))
-
-    def holds(self, value: str) -> bool:
-        """Whether ``value`` is exactly one of these secret values, not merely text that contains one."""
-        return value in self._values
 
     def sanitize(self, text: str) -> str:
         """``text`` bounded as :func:`sanitize_setup_diagnostic` bounds it, with these values redacted."""

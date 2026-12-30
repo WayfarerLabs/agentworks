@@ -12,7 +12,7 @@ from agentworks.errors import AgentworksError, ExternalError, NotFoundError
 from agentworks.instance_specs import decode_stored_overlay, parse_instance_spec, replace_agent_overlay
 from agentworks.native_locks import LockRequest, native_locks
 from agentworks.native_locks.rows import agent_account_entity
-from agentworks.orchestration.secrets import ScopedSecrets, secret_union
+from agentworks.orchestration.secrets import ScopedSecrets, secret_declarations, secret_union
 from agentworks.recheck import (
     OwnerLayers,
     agent_fields,
@@ -50,6 +50,7 @@ if TYPE_CHECKING:
     from agentworks.recheck import LayerInputs
     from agentworks.resources.declaration_inputs import DeclarationInputs
     from agentworks.resources.registry import Registry
+    from agentworks.secrets.base import SecretDecl
     from agentworks.vms.initializer.steps import InitLog
     from agentworks.vms.nodes import LiveVMNode
 
@@ -90,7 +91,12 @@ class ReinitSetup:
     scope: OperationScope
     layers: LayerInputs
     plan: OwnerSetupPlan | None
-    secret_names: tuple[str, ...]
+    secrets: tuple[SecretDecl, ...]
+    """Every secret the setup needs, each once, in the order it is asked for."""
+
+    @property
+    def secret_names(self) -> tuple[str, ...]:
+        return tuple(decl.name for decl in self.secrets)
 
 
 @dataclass(frozen=True)
@@ -156,7 +162,7 @@ def prepare_candidate(
         overlay=None if candidate is None else cast("AgentTemplate", candidate.declaration),
         instance_name=name,
     )
-    files = files_plan("agent", layered)
+    files = files_plan(registry, "agent", name, layered)
     pending = project_agent_live_resource(
         name=name,
         vm_name=agent.vm_name,
@@ -239,15 +245,13 @@ def prepare_setup(db: Database, config: Config, candidate: ReinitCandidate) -> R
             else None
         )
     plan = prepare_agent_setup(db, registry, vm=vm, name=agent.name, template=candidate.template, scopes=scopes)
-    names = tuple(
-        dict.fromkeys(
-            (
-                *secret_union(nodes),
-                *(() if plan is None else plan.secret_names(registry)),
-                *candidate.files.secret_names,
-            )
-        )
-    )
+    secrets: dict[str, SecretDecl] = {}
+    for decl in (
+        *secret_declarations(secret_union(nodes), registry),
+        *(() if plan is None else plan.secret_declarations(registry)),
+        *secret_declarations(candidate.files.secret_names, registry),
+    ):
+        secrets.setdefault(decl.name, decl)
     return ReinitSetup(
         candidate,
         node,
@@ -256,7 +260,7 @@ def prepare_setup(db: Database, config: Config, candidate: ReinitCandidate) -> R
         agent_scope(db, agent.vm_name, agent.name),
         layers,
         plan,
-        names,
+        tuple(secrets.values()),
     )
 
 
@@ -323,7 +327,12 @@ def execute_setup(
     from agentworks.capabilities.base import RunContext
     from agentworks.env.record import EnvRecord, write_env
     from agentworks.git_credentials import credential_requests
-    from agentworks.owner_setup.lifecycle import apply_agent_setup, require_prepared_setup
+    from agentworks.owner_setup.lifecycle import (
+        apply_agent_setup,
+        require_prepared_setup,
+        require_setup_secrets_resolved,
+        withdraw_outdated_emissions,
+    )
     from agentworks.vms.admin_templates import resolve_live_template as resolve_admin_template
     from agentworks.vms.templates import resolve_live_template as resolve_vm_template
 
@@ -343,10 +352,13 @@ def execute_setup(
         )
 
     credentials = credential_requests(setup.template_node.credentials, scoped_ctx)
-    require_prepared_setup(db, "agent", name, ("agent",), () if setup.plan is None else (setup.plan,))
+    plans = () if setup.plan is None else (setup.plan,)
+    require_prepared_setup(db, "agent", name, ("agent",), plans)
+    require_setup_secrets_resolved(db, vm, setup.plan, values)
     with db.transaction():
         write_env(db, "agent", name, EnvRecord({"agent": candidate.env.entries}), operation="agent-reinit")
         env = stored_env(db, "agent", name)
+    withdraw_outdated_emissions(db, registry, plans, operation="agent-reinit")
     failures: list[SetupFailure] = []
     applied = None
     converted = None

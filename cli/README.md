@@ -169,15 +169,16 @@ Domain errors (SSH timeouts, validation failures, missing resources, etc.) surfa
 line: `Error: <message>`. Truly unexpected failures (internal bugs, OS-level errors, third-party
 library failures) also get a clean single-line message, plus the full traceback appended to
 `~/.config/agentworks/logs/error.log` for debugging. Pass `--debug` (or set `AGW_DEBUG=1`) to print
-the traceback to stderr instead. When a command has finished its checks and then fails while
+the traceback to stderr instead. Every secret the command resolved is redacted from the error, its
+hints and that traceback, in the forms and within the limits that
+[the secrets README](agentworks/secrets/README.md#value-handling) lists. When a command fails while
 creating or reinitializing a VM, agent, session or workspace, or while moving a workspace with
-`workspace rehome`, that traceback has the secrets the command resolved redacted. It keeps
-Agentworks' own errors, and leaves out any other underlying exception, usually with a note of its
-type. A session that fails to launch under `session start` or `session restart` writes no traceback
-to either place; its operation log records what ran. Debug mode also restores the Azure VM
-provider's credential-chain log lines, which are otherwise suppressed so a credential failure
-renders once as the typed error. Key Vault lookup diagnostics stay suppressed even in debug mode to
-keep provider values private.
+`workspace rehome`, the traceback can also leave out an underlying exception that is not one of
+Agentworks' own, usually with a note of its type. A session that fails to launch under
+`session start` or `session restart` writes no traceback to either place; its operation log records
+what ran. Debug mode also restores the Azure VM provider's credential-chain log lines, which are
+otherwise suppressed so a credential failure renders once as the typed error. Key Vault lookup
+diagnostics stay suppressed even in debug mode to keep provider values private.
 
 On an interactive terminal, output is colorized by role: a yellow `Warning:` prefix, a red `Error:`
 prefix, bold section headers, a dim-green result line (the closing "VM deleted", "rekeyed", etc.),
@@ -682,8 +683,12 @@ spec:
 - Workspace files are not excluded from Git, unlike workspace artifacts. A written file the
   workspace's clone does not ignore draws a warning naming it.
 
+- An activated [feature](../docs/guides/features.md#files-a-feature-keeps) can keep files at the VM,
+  the admin or an agent too. They follow these rules, and an entry of your own at the same path
+  replaces the feature's.
+
 `agw vm describe`, `agw agent describe` and `agw workspace describe` compare each scope's declared
-files with what was last applied.
+files with what was last applied, and list what declared each one.
 
 ### System Plugins
 

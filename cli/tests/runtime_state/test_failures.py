@@ -13,7 +13,6 @@ from agentworks.native_locks.rows import vm_exclusive
 from agentworks.runtime_state import _families as families
 from agentworks.runtime_state import reconcile_session, reconcile_vm
 from agentworks.runtime_state._models import Outcome
-from agentworks.secrets import SecretTarget
 from agentworks.secrets.resolver import Resolver
 from agentworks.sessions import manager, tmux
 from agentworks.sessions import multi_console as mc
@@ -24,6 +23,7 @@ from tests.console_helpers import create_console_record
 from tests.env_support import table
 from tests.runtime_state.runtime_support import REFUSE, seed_session, seed_vm
 from tests.runtime_state.runtime_support import runtime as runtime
+from tests.secret_target_support import authored_target
 from tests.vm_access_support import Call, command_line, is_command_check, route_vm_access_to_guest
 
 
@@ -47,7 +47,7 @@ def test_bad_composed_console_env_blocks_sessions_cleanup_and_provider_shutdown(
     )
     write_env(db, "vm", "work", EnvRecord({"vm": {}, "admin": table(admin.env).entries}), operation="vm-create")
     monkeypatch.setenv("AW_SECRET_WORKLOAD_KEY", "line-safe-supplied-value")
-    target = SecretTarget(vm={"TOKEN": admin.env["TOKEN"]})
+    target = authored_target(vm={"TOKEN": admin.env["TOKEN"]})
     monkeypatch.setattr(mc, "_console_build_secret_targets", lambda *a, **k: [target])
     monkeypatch.setattr(mc, "_console_runtime_presence", lambda *a: (ProbeStatus.ABSENT, ProbeStatus.PRESENT))
     monkeypatch.setattr(

@@ -16,6 +16,7 @@ from agentworks.execution.oplog import OperationLogFile
 from agentworks.execution.results import Completed, Result
 from tests.owner_setup_support import harness_plan
 from tests.reachable_data_support import reachable_data
+from tests.secret_target_support import authored_target
 from tests.vm_access_support import Admin, RecordingVMAccess
 
 
@@ -40,7 +41,6 @@ def test_actual_session_delivery_caller_redacts_probe_failures(delivery, monkeyp
     from agentworks.artifacts.routing import RoutingResult
     from agentworks.artifacts.session import prepare_session_artifacts
     from agentworks.artifacts.state import CapturedArtifacts
-    from agentworks.secrets.orchestration import SecretTarget
     from agentworks.sessions.templates import ResolvedSessionTemplate
 
     secret = uuid4().hex
@@ -68,7 +68,7 @@ def test_actual_session_delivery_caller_redacts_probe_failures(delivery, monkeyp
         agent_name="worker",
         access=access,
         environment={"TOKEN": secret},
-        secret_target=SecretTarget(vm={}),
+        secret_target=authored_target(vm={}),
         linux_user="worker",
         declared=CapturedArtifacts("c" * 64, group),
         emitted_hints=(),
@@ -115,7 +115,6 @@ def test_logger_only_secret_is_removed_from_setup_probe_diagnostics(
     from agentworks.harness_setup.model import NativeSetupState
     from agentworks.owner_setup.lifecycle import apply_agent_setup
     from agentworks.plugins.claude.harness_integration import ClaudeCodeIntegration
-    from agentworks.secrets.orchestration import SecretTarget
     from tests.artifacts._fixtures import received
     from tests.artifacts.test_native_delivery import artifact
     from tests.vm_access_support import install_access_recorder
@@ -137,7 +136,7 @@ def test_logger_only_secret_is_removed_from_setup_probe_diagnostics(
         db,
         Mock(),
         Mock(),
-        plan=harness_plan(SetupInputs("agent", "agent", "agent", {}, SecretTarget(vm={}))),
+        plan=harness_plan(SetupInputs("agent", "agent", "agent", {}, authored_target(vm={}))),
         vm=db.insert_vm("vm", "site", "host"),
         username="worker",
         values={"TOKEN": "resolved-value"},
@@ -178,7 +177,6 @@ def test_a_session_start_context_holds_no_secret_outside_its_owner_s_environment
     from agentworks.artifacts.routing import RoutingResult
     from agentworks.artifacts.session import prepare_session_artifacts
     from agentworks.artifacts.state import CapturedArtifacts
-    from agentworks.secrets.orchestration import SecretTarget
     from agentworks.sessions.templates import ResolvedSessionTemplate
 
     environment, undeclared, logged = (f"{label}-{uuid4().hex}" for label in ("environment", "undeclared", "logged"))
@@ -196,7 +194,7 @@ def test_a_session_start_context_holds_no_secret_outside_its_owner_s_environment
         agent_name="worker",
         access=RecordingVMAccess([], Admin()),
         environment={"OWNER_VALUE": environment},
-        secret_target=SecretTarget(vm={}),
+        secret_target=authored_target(vm={}),
         linux_user="worker",
         declared=CapturedArtifacts("c" * 64, ArtifactGroup(ArtifactOwner("session", "session", "fixture"))),
         emitted_hints=(),

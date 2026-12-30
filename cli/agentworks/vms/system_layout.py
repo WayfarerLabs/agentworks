@@ -14,8 +14,9 @@ renderer included.
 
 AGENTWORKS_TREES = ("/opt/agentworks", "/var/lib/agentworks", "/run/agentworks")
 """The trees Agentworks keeps on the VM: published artifacts and the restricted tmux config
-(``artifacts.publication``, ``sessions.tmux``), detached launches (``execution.detached_program``)
-and the tmux socket roots (``sessions.tmux``)."""
+(``artifacts.publication``, ``sessions.tmux``), detached launches (``execution.detached_program``),
+what a feature keeps about its own installs (``plugins.azure.feature``) and the tmux socket roots
+(``sessions.tmux``)."""
 
 AGENTWORKS_IDENTITY_PROFILE_PATH = "/etc/profile.d/agentworks-identity.sh"
 """The login-shell fragment with the VM-stable identity vars (``vms.initializer.shell_env``)."""
