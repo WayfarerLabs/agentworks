@@ -151,6 +151,7 @@ def test_private_inputs_a_model_defaults_read_as_empty_and_hand_on_no_secret() -
 
     feature = DefaultedFeature("dev", {"token": "tool-key"}, facet="user", owner_kind="agent")
     assert set(feature.secret_names()) == {"tool-key", "env-only", "file-only"}
+    assert feature.shareable_secret_names() == ("tool-key",)
     for secret in ("env-only", "file-only"):
         config = _keeping(token="tool-key", **{".config/key": {"secret": secret}})
         with pytest.raises(StateError, match=secret):

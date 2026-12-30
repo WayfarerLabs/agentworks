@@ -72,6 +72,22 @@ no operation runs a workspace's features again and a session has no `files`.
 A secret among them rests on the VM while the activation lasts, within the bounds of
 [ADR 0028](0028-secret-files-at-rest-at-their-scope.md).
 
+### A secret is handed on by name
+
+Workloads can also need a credential in their environment. An emitted env entry is therefore a
+literal, or the name of a secret that a config field outside the activation's private `env` and
+`files` names: what those hold is for the facet's run alone. Only the name is stored. Each command
+that composes the owner's env resolves the current value with its other secrets, so a rotation needs
+no reinit and no record holds a value. A literal equal to one of the activation's own secrets is
+refused.
+
+A stored name can outlive the secret it names. An owner's reinit therefore never collects its own
+previous emission, so a retired secret cannot block the operation that replaces it, and a failed
+feature keeps only the names its activation may still hand on. A command that cannot supply such a
+secret names the emitting owner and the reinit that replaces the entry. A workspace facet may name
+none, since no operation would ever replace one. A command that finds a name it did not resolve,
+because the record changed while it was resolving, refuses as a conflict and is run again.
+
 ### A feature retires through its own operation
 
 A feature that implements `vm_init` or `user_init` must implement `vm_retire` or `user_retire`;
@@ -161,14 +177,15 @@ feature's setup is an imperative effect, whose undo is a different action and ge
 - Vm, admin, agent and workspace templates carry a `features` map, and stored instance specs accept
   it.
 - A new applied-state slice, `feature-setup`, records each feature's completion, pending retirement,
-  reported reasons, applied config and emitted env. Describe, doctor and VM backup handle it.
+  reported reasons, applied config, and emitted env and hints. Describe, doctor and VM backup handle
+  it.
 - `owner_setup` is the one place that composes an owner's features and harness integrations.
 - A setup failure names its entry as `<kind>/<name>`, since a feature and an integration may share a
   name.
 - A facet's return value can carry env and hints for its scope. Emitted env is stored in the
   feature's record and composed one step below the authored env of the same scope, only where values
-  are rendered and in `agw env show`. A `SecretTarget` stays authored-only, so emitting never makes
-  an owner read as stale and never changes which secrets an operation resolves. Emitted hints are
+  are rendered and in `agw env show`. A `SecretTarget` holds it beside the authored tables, which
+  alone feed declaration hashes, so emitting never makes an owner read as stale. Emitted hints are
   stored in the same record and joined to the owner's captured artifact inputs with the feature as
   producer, so harness integrations handle them as declared hints; a declared hint of the same name
   wins.

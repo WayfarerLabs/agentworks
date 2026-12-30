@@ -109,6 +109,7 @@ These add things on reinit but do not remove them when removed from config:
 | System install commands | Not uninstalled when removed from config. Commands must be repeat-safe intrinsically or use reliable completion checks to skip completed work. |
 | User install commands   | Same as system install commands.                                                                                                               |
 | Mise packages           | When `mise_prune_on_reinit = false`, stale tool versions are not removed.                                                                      |
+| `azure` feature         | Updates the Azure CLI it installed at each reinit. Removing the activation stops that and leaves the CLI and its apt source.                   |
 
 ### Other
 

@@ -7,8 +7,8 @@ import pytest
 from agentworks.bootstrap import build_registry, load_request_registry
 from agentworks.db import Database
 from agentworks.env import EnvEntry, SecretEnvEntry
-from agentworks.secrets import SecretTarget
 from agentworks.sessions import manager
+from tests.secret_target_support import authored_target
 
 
 def register_workload_secret(db: Database, monkeypatch: pytest.MonkeyPatch, *, name: str, value: str) -> None:
@@ -21,7 +21,7 @@ def register_workload_secret(db: Database, monkeypatch: pytest.MonkeyPatch, *, n
     monkeypatch.setenv("AW_SECRET_" + name.upper().replace("-", "_"), value)
     entry = EnvEntry(SecretEnvEntry(secret=name))
     monkeypatch.setattr(
-        manager, "_session_secret_target", lambda *a, **k: SecretTarget(vm={}, session={"TOKEN": entry})
+        manager, "_session_secret_target", lambda *a, **k: authored_target(vm={}, session={"TOKEN": entry})
     )
 
     def compose(*args: object, values: Mapping[str, str], **kwargs: object) -> dict[str, str]:
