@@ -35,6 +35,7 @@ from tests.runtime_state.runtime_support import REFUSE
 if TYPE_CHECKING:
     from collections.abc import Callable
 
+    from agentworks.config import Config
     from agentworks.env.entry import EmittedValue
     from tests.conftest import CapturedOutput
 
@@ -345,6 +346,58 @@ def test_a_launch_refuses_an_emission_that_names_a_secret_it_did_not_resolve(
     world.monkeypatch.setattr(Resolver, "resolve", _RESOLVE)
     (_create if launch is _create else _start_both)(world)
     assert {env["TOKEN"] for env in world.launched} == {"handed-on-value"}
+
+
+@pytest.mark.parametrize("emitter", ["agent", "vm"])
+def test_a_create_refuses_an_owner_s_new_secret_before_it_makes_another_owner(
+    world: World, make_config: Callable[..., Config], emitter: str
+) -> None:
+    """An existing agent's beside a new workspace, or the VM's beside a new workspace and agent that run no setup."""
+    from agentworks.agents import realize as agent_realize
+    from agentworks.workspaces import realize as workspace_realize
+
+    world.setups()
+    world.drop_setup(make_config)
+    made: list[str] = []
+
+    def recording(real: Callable[..., Any]) -> Callable[..., Any]:
+        def run(*args: Any, **kwargs: Any) -> Any:
+            made.append(real.__name__)
+            return real(*args, **kwargs)
+
+        return run
+
+    for module, name in ((workspace_realize, "realize_workspace"), (agent_realize, "realize_agent")):
+        world.monkeypatch.setattr(module, name, recording(getattr(module, name)))
+    agent: dict[str, Any] = (
+        {"agent": "builder"} if emitter == "agent" else {"new_agent": True, "agent_template": "coder"}
+    )
+    owner = "builder" if emitter == "agent" else "box"
+    reinit: dict[str, Any] = {emitter: {"cloud": {"TOKEN": _named("handed-on")}}}
+
+    def create() -> None:
+        sessions.create_session(
+            world.db,
+            world.config,
+            name="run-2",
+            template_name="task",
+            new_workspace=True,
+            workspace_template="team",
+            interaction=REFUSE,
+            **agent,
+        )
+
+    _elsewhere_before_the_set(world, _create, lambda db: emit(db, emitter, owner, **reinit))  # type: ignore[arg-type]
+    with pytest.raises(StateConflictError):
+        create()
+    assert (made, world.launched, world.db.get_session("run-2")) == ([], [], None)
+    assert [workspace.name for workspace in world.db.list_workspaces()] == ["work"]
+
+    # Running the command again settles it.
+    world.monkeypatch.setattr(Resolver, "resolve", _RESOLVE)
+    create()
+    assert made == ["realize_workspace", "realize_agent"][: 1 if emitter == "agent" else 2]
+    assert [env["TOKEN"] for env in world.launched] == ["handed-on-value"]
 
 
 def test_a_start_resolves_the_secret_an_emission_names_once_it_holds_its_set(world: World) -> None:
