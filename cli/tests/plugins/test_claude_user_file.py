@@ -34,9 +34,8 @@ def home(tmp_path: Path) -> Path:
 
 @pytest.fixture
 def workspace(tmp_path: Path) -> Path:
-    """A folder that is a repository's root, so no ``.git`` above the test's directory matters."""
     path = (tmp_path / "work").resolve()
-    (path / ".git").mkdir(parents=True)
+    path.mkdir()
     return path
 
 
@@ -179,49 +178,31 @@ def test_a_concurrent_writer_is_retried_without_losing_its_change(
 # -- which folder is trusted ---------------------------------------------------
 
 
-def _repository(path: Path) -> Path:
-    (path / ".git").mkdir(parents=True)
-    return path
+def test_a_git_directory_in_a_parent_does_not_widen_trust(home: Path, workspace: Path) -> None:
+    (workspace.parent / ".git").mkdir()
+
+    _answer(home, workspace)
+
+    assert _trusted(home / ".claude.json") == [str(workspace)]
 
 
-def _trust(home: Path, start: Path) -> list[str]:
-    _answer(home, start, onboarding=False)
-    return _trusted(home / ".claude.json")
+def test_links_on_the_way_are_resolved(home: Path, workspace: Path, tmp_path: Path) -> None:
+    (tmp_path / "link").symlink_to(workspace)
+
+    _answer(home, tmp_path / "link")
+
+    assert _trusted(home / ".claude.json") == [str(workspace)]
 
 
-def test_a_repository_is_trusted_at_its_root(home: Path, workspace: Path) -> None:
-    repository = _repository(workspace / "repo")
-    (repository / "src/deep").mkdir(parents=True)
+@pytest.mark.parametrize("obstacle", ["missing", "a file"])
+def test_a_workspace_that_cannot_be_entered_is_refused_before_any_edit(
+    home: Path, workspace: Path, obstacle: str
+) -> None:
+    target = workspace / "target"
+    if obstacle == "a file":
+        target.write_text("")
 
-    assert _trust(home, repository / "src/deep") == [str(repository)]
-    # Starting at the root finds the same entry, not a second one.
-    assert _trust(home, repository) == [str(repository)]
-
-
-def test_a_nested_repository_is_trusted_on_its_own(home: Path, workspace: Path) -> None:
-    _repository(workspace / "repo")
-    inner = _repository(workspace / "repo/inner")
-
-    assert _trust(home, inner) == [str(inner)]
-
-
-def test_a_folder_outside_a_repository_is_trusted_itself(home: Path) -> None:
-    if any((parent / ".git").exists() for parent in home.parents):
-        pytest.skip("the test directory is itself inside a repository")
-    (home / "notes/today").mkdir(parents=True)
-
-    assert _trust(home, home / "notes/today") == [str(home / "notes/today")]
-
-
-def test_links_on_the_way_are_resolved(home: Path, workspace: Path) -> None:
-    repository = _repository(workspace / "repo")
-    (repository / "src").mkdir()
-    (workspace / "link").symlink_to(repository)
-
-    assert _trust(home, workspace / "link/src") == [str(repository)]
-
-
-def test_a_missing_folder_is_refused_before_any_edit(home: Path, workspace: Path) -> None:
     with pytest.raises(StateError):
-        _answer(home, workspace / "gone")
+        _answer(home, target)
+
     assert not (home / ".claude.json").exists()

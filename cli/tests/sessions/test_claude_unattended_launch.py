@@ -55,8 +55,6 @@ class _Launch:
         self.workspace = self.root / "ws1"
         for path in (*self.homes.values(), self.workspace):
             path.mkdir()
-        # A repository's root, so no ``.git`` above the test's directory matters.
-        (self.workspace / ".git").mkdir()
         self.events: list[str] = []
         self.pane_env: dict[str, str] = {}
         self.commands: list[str] = []

@@ -185,13 +185,12 @@ class ClaudeCodeConfig(AgwModel):
     not wait on it. Turning it off later leaves the mark in place."""
 
     trust_workspaces: bool = False
-    """When true, trust the folder Claude starts in before each launch, for the
-    launch user, so the session does not wait on the trust dialog. Trust covers
-    the whole repository, or the folder itself outside one. A workspace that is
-    itself a linked worktree is not covered, and Claude may still ask. A trusted
-    repository's own settings and hooks can run commands without asking, so set
-    this only for repositories you trust. Turning it off later leaves the
-    folders already trusted as they are."""
+    """When true, trust the workspace folder before each launch, for the launch
+    user, so the session does not wait on the trust dialog. Claude may still ask
+    when the workspace is a folder inside a larger repository, or is itself a
+    linked worktree. A trusted repository's own settings and hooks can run
+    commands without asking, so set this only for repositories you trust.
+    Turning it off later leaves the folders already trusted as they are."""
 
     auth: ClaudeCodeAuth | None = None
     """Sign this session's Claude in with a secret. Omitted or null, Claude uses
@@ -262,7 +261,9 @@ class ClaudeCodeIntegration(HarnessIntegration):
 
         For a session nobody attends, `auth.oauth_token` names a secret holding a
         `claude setup-token` token, and `skip_onboarding` and `trust_workspaces` answer
-        Claude's first-run setup and folder trust. Claude can still stop at other startup
+        Claude's first-run setup and its trust question for the workspace folder. Claude
+        may still ask about trust when the workspace is a folder inside a larger
+        repository, or is itself a linked worktree, and it can still stop at other startup
         questions, such as its Bypass Permissions warning, a repository's unapproved MCP
         servers or `CLAUDE.md` imports from outside the start folder. The token cannot use
         Remote Control. Trust lets a repository's own settings and hooks run without

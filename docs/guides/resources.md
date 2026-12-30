@@ -461,12 +461,11 @@ spec:
   value the session's `env` gives that name. It is in no command line, no other session of the agent
   and no Agentworks record.
 - `trust_workspaces` lets Claude load a repository's own settings and hooks, which can run commands,
-  without asking. Turn it on only for repositories you trust. At each launch it trusts the folder
-  Claude starts in: the repository's root, or the folder itself outside a repository. A workspace
-  that is itself a linked worktree is not covered, and Claude may still ask there. Folders already
-  trusted stay trusted after you turn it off; to withdraw one, set its `hasTrustDialogAccepted` to
-  `false` in the launch user's `~/.claude.json`, or `<CLAUDE_CONFIG_DIR>/.claude.json` when that
-  variable is set.
+  without asking. Turn it on only for repositories you trust. At each launch it trusts the workspace
+  folder. Claude may still ask when the workspace is a folder inside a larger repository, or is
+  itself a linked worktree. Folders already trusted stay trusted after you turn it off; to withdraw
+  one, set its `hasTrustDialogAccepted` to `false` in the launch user's `~/.claude.json`, or
+  `<CLAUDE_CONFIG_DIR>/.claude.json` when that variable is set.
 - `skip_onboarding` marks Claude's first-run setup complete for the launch user, and that also stays
   after you turn it off. Both fields work without a token too, for a user who signed in once and
   opens new workspaces.

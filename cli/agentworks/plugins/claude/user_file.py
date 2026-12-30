@@ -16,13 +16,13 @@ skips onboarding as part of a demo mode with other effects, such as hiding the
 account's details.
 
 Checked with Claude Code 2.1.358: the onboarding key skips the first-run
-screens, and the trust key, at the path :data:`_TRUST_PROGRAM` finds, skips
-the dialog.
+screens, and the trust key, at the path :func:`workspace_folder_request`
+prints, skips the dialog for a workspace Claude keys there.
 """
 
 from __future__ import annotations
 
-import json
+import shlex
 from typing import TYPE_CHECKING
 
 from agentworks import output
@@ -30,7 +30,7 @@ from agentworks.artifacts.native.layout import resolve_user_layout
 from agentworks.capabilities.harness_integration.settings import parse_settings, serialize_settings
 from agentworks.errors import ConfigError, StateError
 from agentworks.execution.errors import FileConflict
-from agentworks.execution.requests import CAPTURE_LIMIT_BYTES, PythonProgram
+from agentworks.execution.requests import CAPTURE_LIMIT_BYTES, Script, Shell
 
 if TYPE_CHECKING:
     from collections.abc import Mapping
@@ -44,28 +44,18 @@ _READ_LIMIT = 16 * CAPTURE_LIMIT_BYTES
 _ATTEMPTS = 5
 """Tries at a conditional write that a running Claude, or another launch of this user, keeps beating."""
 
-_TRUST_PROGRAM = r"""
-import json, os, sys
-start = os.path.realpath(sys.argv[1])
-if not os.path.isdir(start):
-    raise SystemExit(3)
-folder = start
-while not os.path.lexists(os.path.join(folder, '.git')):
-    parent = os.path.dirname(folder)
-    if parent == folder:
-        folder = start
-        break
-    folder = parent
-print(json.dumps(folder))
-"""
-"""Print the path Claude Code keys trust on for a session started in the one argument.
 
-The documentation names the root of the nearest repository, or the folder
-itself outside one. That symbolic links are resolved first is what Claude Code
-2.1.358 does, not something it documents. A start folder that is itself in a
-linked worktree is not covered: Claude keys that on the main checkout, this
-names the worktree, and Claude may still ask.
-"""
+def workspace_folder_request(workspace: str) -> Script:
+    """Enter ``workspace`` as the launch user and print its path with symbolic links resolved.
+
+    That is the path Claude Code keys trust on for a workspace that is a
+    repository's root, or outside any repository. Its documentation names those
+    folders; that links are resolved first is what Claude Code 2.1.358 does,
+    not something it documents. For a folder inside a larger repository, or a
+    linked worktree, Claude keys on another folder and may still ask. Looking
+    for that folder would let a stray ``.git`` in a parent widen the trust.
+    """
+    return Script(f"cd {shlex.quote(workspace)} && pwd -P", Shell.SH, deadline=30)
 
 
 def answer_first_run_prompts(
@@ -91,7 +81,7 @@ def answer_first_run_prompts(
     A file that is not the JSON object Claude writes is a ``ConfigError`` and
     stays as it is.
     """
-    trusted = _trust_folder(access, workspace) if trust_workspace else None
+    trusted = _workspace_folder(access, workspace) if trust_workspace else None
     path = resolve_user_layout("claude", access, home=home, environment=environment).mcp_path
     files = access.files()
     for attempt in range(1, _ATTEMPTS + 1):
@@ -149,13 +139,11 @@ def _object(parent: SettingsObject, key: str) -> SettingsObject:
     return value
 
 
-def _trust_folder(access: VMAccess, workspace: str) -> str:
-    result = access.run(PythonProgram(_TRUST_PROGRAM, args=(workspace,), deadline=30))
+def _workspace_folder(access: VMAccess, workspace: str) -> str:
+    result = access.run(workspace_folder_request(workspace))
     if status := result.require_completed(access.vm_name):
         raise StateError(
-            f"could not find the folder Claude Code would trust for '{workspace}' (exit {status})",
+            f"the launch user could not enter '{workspace}' to trust it for Claude Code (exit {status})",
             hint="Check that the workspace directory exists and the launch user can enter it, then retry.",
         )
-    folder = json.loads(result.stdout)
-    assert isinstance(folder, str)  # the program's own output, from this request
-    return folder
+    return result.stdout.decode("utf-8", "replace").removesuffix("\n")
