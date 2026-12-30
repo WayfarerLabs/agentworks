@@ -10,6 +10,7 @@ from agentworks import output
 from agentworks.artifacts.bundle import resolve_bundle
 from agentworks.artifacts.model import ArtifactComponent
 from agentworks.artifacts.names import is_artifact_name
+from agentworks.env.merge import EmittedEnv
 from agentworks.errors import NotFoundError, StateError, ValidationError
 from agentworks.harness_setup.inputs import SetupInputs
 from agentworks.harness_setup.state import UnsupportedNativeSetupVersionError, read_native_setup
@@ -165,7 +166,16 @@ def _owner_inputs(db: Database, registry: Registry, context: ArtifactContext) ->
     from agentworks.workspaces.templates import resolve_live_template as workspace_template
 
     vm = vm_template(db, registry, context.vm.name, context.vm.template)
-    owners = [SetupInputs("vm", context.vm.name, "vm", vm.harness_integrations, SecretTarget(vm=vm.env), vm.artifacts)]
+    owners = [
+        SetupInputs(
+            "vm",
+            context.vm.name,
+            "vm",
+            vm.harness_integrations,
+            SecretTarget(vm=vm.env, emitted=EmittedEnv()),
+            vm.artifacts,
+        )
+    ]
     user_env, admin_env, workspace_env = None, None, None
     if context.admin:
         user = admin_template(db, registry, context.vm.name, context.vm.admin_template)
@@ -176,7 +186,7 @@ def _owner_inputs(db: Database, registry: Registry, context: ArtifactContext) ->
                 context.vm.name,
                 "admin",
                 user.active_harness_integrations,
-                SecretTarget(vm=vm.env, admin=user.env),
+                SecretTarget(vm=vm.env, admin=user.env, emitted=EmittedEnv()),
                 user.artifacts,
             )
         )
@@ -189,7 +199,7 @@ def _owner_inputs(db: Database, registry: Registry, context: ArtifactContext) ->
                 context.agent.name,
                 "agent",
                 agent.harness_integrations,
-                SecretTarget(vm=vm.env, agent=agent.env),
+                SecretTarget(vm=vm.env, agent=agent.env, emitted=EmittedEnv()),
                 agent.artifacts,
             )
         )
@@ -202,7 +212,7 @@ def _owner_inputs(db: Database, registry: Registry, context: ArtifactContext) ->
                 context.workspace.name,
                 "workspace",
                 workspace.harness_integrations,
-                SecretTarget(vm=vm.env, workspace=workspace.env),
+                SecretTarget(vm=vm.env, workspace=workspace.env, emitted=EmittedEnv()),
                 workspace.artifacts,
             )
         )
@@ -214,7 +224,14 @@ def _owner_inputs(db: Database, registry: Registry, context: ArtifactContext) ->
                 context.session.name,
                 "session",
                 {session.harness_integration: CapabilityConfig.model_validate(session.harness_integration_config)},
-                SecretTarget(vm=vm.env, admin=admin_env, agent=user_env, workspace=workspace_env, session=session.env),
+                SecretTarget(
+                    vm=vm.env,
+                    admin=admin_env,
+                    agent=user_env,
+                    workspace=workspace_env,
+                    session=session.env,
+                    emitted=EmittedEnv(),
+                ),
                 session.artifacts,
             )
         )

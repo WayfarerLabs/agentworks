@@ -18,9 +18,9 @@ from agentworks.harness_setup.inputs import SetupInputs
 from agentworks.harness_setup.model import NativeSetupState, SetupRecord
 from agentworks.harness_setup.state import write_native_setup
 from agentworks.schema import CapabilityConfig
-from agentworks.secrets.orchestration import SecretTarget
 from tests.artifacts.test_routing import graph
 from tests.native_setup_fixtures import LocalFixtureAccount
+from tests.secret_target_support import authored_target
 
 
 @pytest.mark.skipif(sys.platform != "linux", reason="local Linux guest filesystem execution")
@@ -153,7 +153,7 @@ def test_unconfirmed_session_graph_is_visible_in_read_only_inspection(db):
         "review",
         "session",
         {"shell": CapabilityConfig()},
-        SecretTarget(vm={}, agent={}, workspace={}, session={}),
+        authored_target(vm={}, agent={}, workspace={}, session={}),
     )
     prepared = fixture.route().inputs
     record = SetupRecord(

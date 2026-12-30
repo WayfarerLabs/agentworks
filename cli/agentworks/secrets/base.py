@@ -287,6 +287,33 @@ class SecretDecl(DeclaredResource):
         )
 
 
+class HandedOnSecretDecl(SecretDecl):
+    """A secret no configuration declares, which a feature handed on to its owner's env by name.
+
+    Built by the command that collects it, never declared: the name comes
+    from the owner's stored setup record, so an operator who retired the
+    secret finds it nowhere in their configuration.
+    """
+
+    owner: tuple[str, str]
+    """The ``(kind, name)`` of the instance whose feature emitted the name."""
+
+    @classmethod
+    def for_entry(cls, name: str, *, env_var: str, owner: tuple[str, str]) -> HandedOnSecretDecl:
+        """The declaration for ``env_var``, whose prompt says where the name came from and what replaces it."""
+        from agentworks.owner_setup.outcomes import setup_repair_hint
+
+        return cls(
+            name=name,
+            description=f"env {env_var}, handed on by a feature of {owner[0]} '{owner[1]}'",
+            hint=(
+                "No configuration declares this secret. If it is retired, do not supply it: "
+                f"replace the entry instead. {setup_repair_hint(*owner)}"
+            ),
+            owner=owner,
+        )
+
+
 DEFAULT_SOURCE_CHAIN: tuple[str, ...] = ("env-var", "prompt")
 """Default source chain when ``[secret_config].sources`` is absent.
 

@@ -27,6 +27,7 @@ from types import SimpleNamespace
 
 import pytest
 
+from agentworks.env.merge import EmittedEnv
 from agentworks.errors import SecretUnavailableError
 from agentworks.secrets.policy import TtyInteractionPolicy
 from tests.conftest import fake_installed_programs
@@ -153,7 +154,7 @@ def test_vm_shell_env_target_joins_the_bind_boundary(
     monkeypatch.setattr(
         vm_manager,
         "_resolve_vm_admin_env_scopes",
-        lambda *a, **k: vm_manager._VmAdminEnvScopes(vm={}, workspace=None, admin={}),
+        lambda *a, **k: vm_manager._VmAdminEnvScopes(vm={}, workspace=None, admin={}, emitted=EmittedEnv()),
     )
     monkeypatch.setattr(vm_manager, "_vm_secret_target", lambda *a, **k: sentinel_target)
     # Node construction binds the site's platform before the target
@@ -208,7 +209,7 @@ def test_vm_shell_eager_resolve_fires_before_ssh(
     monkeypatch.setattr(
         vm_manager,
         "_resolve_vm_admin_env_scopes",
-        lambda *a, **k: vm_manager._VmAdminEnvScopes(vm={}, workspace=None, admin={}),
+        lambda *a, **k: vm_manager._VmAdminEnvScopes(vm={}, workspace=None, admin={}, emitted=EmittedEnv()),
     )
 
     def _explode(*args: object, **kwargs: object) -> None:
@@ -255,7 +256,7 @@ def test_vm_exec_eager_resolve_fires_before_ssh(
     monkeypatch.setattr(
         vm_manager,
         "_resolve_vm_admin_env_scopes",
-        lambda *a, **k: vm_manager._VmAdminEnvScopes(vm={}, workspace=None, admin={}),
+        lambda *a, **k: vm_manager._VmAdminEnvScopes(vm={}, workspace=None, admin={}, emitted=EmittedEnv()),
     )
 
     def _explode(*args: object, **kwargs: object) -> None:
@@ -303,7 +304,7 @@ def test_agent_exec_eager_resolve_fires_before_ssh(
     monkeypatch.setattr(
         agent_manager,
         "_resolve_agent_direct_env_scopes",
-        lambda *a, **k: agent_manager._AgentDirectEnvScopes(vm={}, workspace=None, agent={}),
+        lambda *a, **k: agent_manager._AgentDirectEnvScopes(vm={}, workspace=None, agent={}, emitted=EmittedEnv()),
     )
 
     def _explode(*args: object, **kwargs: object) -> None:
@@ -351,7 +352,7 @@ def test_agent_exec_env_target_joins_the_bind_boundary(
     monkeypatch.setattr(
         agent_manager,
         "_resolve_agent_direct_env_scopes",
-        lambda *a, **k: agent_manager._AgentDirectEnvScopes(vm={}, workspace=None, agent={}),
+        lambda *a, **k: agent_manager._AgentDirectEnvScopes(vm={}, workspace=None, agent={}, emitted=EmittedEnv()),
     )
     monkeypatch.setattr(agent_manager, "_agent_direct_secret_target", lambda *a, **k: sentinel_target)
     # Node construction binds the site's platform before the target
@@ -416,7 +417,7 @@ def test_shell_agent_passes_workspace_scope_to_secret_target(
         # Record the ws arg so the test can pin "shell_agent passes the
         # workspace row through to the scope resolver."
         captured_scopes["ws"] = ws
-        return agent_manager._AgentDirectEnvScopes(vm={}, workspace=None, agent={})
+        return agent_manager._AgentDirectEnvScopes(vm={}, workspace=None, agent={}, emitted=EmittedEnv())
 
     monkeypatch.setattr(agent_manager, "_resolve_agent_direct_env_scopes", _spy_scopes)
     monkeypatch.setattr(agent_manager, "_agent_direct_secret_target", lambda *a, **k: object())
