@@ -282,12 +282,12 @@ def delete_workspace(
                         db, session, _session_access(session, vm=vm, config=config, db=db, logger=log)
                     )
                 except Exception as error:
-                    log.exception(error)
                     output.warn(
                         f"Private artifact cleanup for session '{session.name}' could not finish. "
                         f"Check ~/{AGENTWORKS_ARTIFACTS}/session/{session.session_uuid} in that session user's "
                         "home; remaining files will no longer have managed cleanup evidence after deletion."
                     )
+                    log.exception(error)
         db.delete_sessions_for_workspace(name)
 
         # Best-effort: take down dangling 'Waiting for session...' windows in any
