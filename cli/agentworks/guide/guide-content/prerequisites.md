@@ -44,5 +44,7 @@ and their configuration surfaces.
 
 Decide whether each admin or agent user should receive a secret-backed Git credential or use its
 active `gh` or `az` CLI identity. CLI-backed credentials require the corresponding command to be
-installed and authenticated for that target user; Agentworks does not perform the login. Azure
-DevOps identities also need access to the configured organization and repositories.
+installed and authenticated for that target user. Agentworks does not perform the login, except that
+the `azure` feature can install `az` on the VM and sign that user in as a service principal
+(`agw guide show concept-azure`). Azure DevOps identities also need access to the configured
+organization and repositories.

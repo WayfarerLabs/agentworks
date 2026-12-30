@@ -92,9 +92,9 @@ class Example(Feature):
   overridden is an error the operator sees before any mutation.
 - **`vm_init` and `user_init` each require the matching `vm_retire` or `user_retire`.** Registration
   refuses a feature that overrides the init without its retire. Core calls the retire operation when
-  an owner drops an activation that previously ran. A facet that leaves nothing behind says so with
-  a retire operation that does nothing. There is no workspace retirement, because workspace setup
-  runs only at creation.
+  an owner drops an activation that previously ran. A facet that leaves nothing behind, or only
+  something meant to stay, says so with a retire operation that does nothing. There is no workspace
+  retirement, because workspace setup runs only at creation.
 - **`config_for(facet)` returns the facet's config model**, `FeatureFacetConfig` by default. Every
   model a feature offers extends `FeatureFacetConfig`; registration refuses one that does not.
   Offering config says nothing about support: the method override does.
