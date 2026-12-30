@@ -97,6 +97,11 @@ def vm_logs(vm_name: str, *, stem: str | None = None) -> list[Path]:
     )
 
 
+def vm_setup_logs(vm_name: str) -> list[Path]:
+    """``vm_name``'s create and reinit logs, newest first: the ones that explain a VM whose setup did not complete."""
+    return sorted((*vm_logs(vm_name, stem="vm-create"), *vm_logs(vm_name, stem="vm-reinit")), reverse=True)
+
+
 class _PropagatingFileHandler(logging.FileHandler):
     """File handler that preserves the log's write-failure contract: a failed write raises."""
 

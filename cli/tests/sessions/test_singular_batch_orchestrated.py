@@ -5,6 +5,7 @@ from __future__ import annotations
 import contextlib
 from types import SimpleNamespace
 from typing import TYPE_CHECKING, cast
+from unittest.mock import Mock
 
 import pytest
 
@@ -134,7 +135,7 @@ def test_best_effort_status_and_pid_repair_skip_identity_refusal_before_access(
     assert session_manager.observe_session_statuses([session], db=db, config=SimpleNamespace()) == {
         "s-a": SessionStatus.UNKNOWN
     }
-    assert session_manager.ensure_pids_batch([session], db=db, config=SimpleNamespace()) == [session]
+    assert session_manager.ensure_pids_batch([session], db=db, config=SimpleNamespace(), log=Mock()) == [session]
 
 
 def test_list_status_reports_identity_refusal_as_unknown_without_access(

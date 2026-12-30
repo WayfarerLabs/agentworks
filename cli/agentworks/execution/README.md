@@ -157,8 +157,9 @@ exception in flight, so an operation's own log holds the error that ended it; an
 carries on past a failure writes it with `exception(error)`. `oplog.vm_logs(vm_name, stem=None)`
 finds a VM's logs by that exact name, or by `<vm>-<timestamp>-<command_stem>.log` as earlier
 releases named them, newest first, so VM `dev` never claims VM `dev-2`'s logs; `vm logs`,
-`vm delete`, doctor and the failure hints read them through it. `vm delete` removes them all but its
-own.
+`vm delete` and the failure hints read them through it. `vm delete` removes them all but its own.
+`oplog.vm_setup_logs(vm_name)` finds only the create and reinit logs, for doctor and the hints that
+explain a VM whose setup did not complete.
 
 ## What a request becomes
 

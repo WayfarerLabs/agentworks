@@ -88,7 +88,7 @@ def _prepare_vm(
     span, which replaces the imperative bind + point gate and the
     callers' own ``vm_active`` holds. ``admin`` is the admin's access,
     logging to ``log``, the ``operation``'s own log, which opens before the
-    boundary resolves anything and redacts every secret the command
+    boundary resolves anything and redacts every secret a CLI command
     resolves. The scope is SESSION-level, built here from the session row
     once the vm/workspace rows it names are resolved: the ops are about the
     session, not the VM they walk.

@@ -8,7 +8,8 @@ delete reports once the row goes, or ``None`` once it was.
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING, cast
+from typing import TYPE_CHECKING, Any, cast
+from unittest.mock import Mock, call
 
 import pytest
 
@@ -23,6 +24,9 @@ if TYPE_CHECKING:
     from agentworks.capabilities.vm_platform import VMPlatform
     from agentworks.db import Database, VMRow
     from tests.vm_access_support import AccessRecorder
+
+
+_NO_LOG: Any = Mock()
 
 
 class _Platform:
@@ -51,9 +55,11 @@ def _vm(db: Database) -> VMRow:
     return vm
 
 
-def _log_out(db: Database, guest: FakeGuest, status: VMStatus | BaseException = VMStatus.RUNNING) -> str | None:
+def _log_out(
+    db: Database, guest: FakeGuest, status: VMStatus | BaseException = VMStatus.RUNNING, *, log: Any = _NO_LOG
+) -> str | None:
     platform = cast("VMPlatform", _Platform(guest, status))
-    return _tailscale_logout(_vm(db), platform, RunContext(), log=lambda request, result: None)
+    return _tailscale_logout(_vm(db), platform, RunContext(), log=log)
 
 
 @pytest.mark.parametrize(
@@ -100,6 +106,15 @@ def test_a_guest_the_platform_cannot_confirm_is_not_asked(db: Database) -> None:
     assert guest.scripts == []
 
 
+def test_the_errors_a_logout_carries_on_past_are_logged(db: Database) -> None:
+    unreadable, unreachable = ProvisioningError("no status"), ConnectivityError("channel failed")
+    guest = FakeGuest(respond=lambda payload, seen: Answer(raises=unreachable))
+    log = Mock()
+
+    assert _log_out(db, guest, unreadable, log=log) is not None
+    assert log.exception.call_args_list == [call(unreadable), call(unreachable)]
+
+
 def test_an_operator_abort_is_not_downgraded(db: Database) -> None:
     guest = FakeGuest(respond=lambda payload, seen: Answer(raises=UserAbort("stop")))
 
@@ -121,4 +136,4 @@ def test_a_never_enrolled_cloud_vm_is_not_logged_out(db: Database, monkeypatch: 
         "agentworks.execution.root_script.run_process", lambda *a, **k: pytest.fail("a script was dispatched")
     )
 
-    assert _tailscale_logout(_vm(db), platform, RunContext(), log=lambda request, result: None) is not None
+    assert _tailscale_logout(_vm(db), platform, RunContext(), log=_NO_LOG) is not None

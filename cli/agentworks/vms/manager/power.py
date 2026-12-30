@@ -326,6 +326,7 @@ def _delete_confirmed_vm(
             )
             refusal.add_hint(_finish_delete_hint(vm, fix="Fix the site", logged_out=False))
             raise refusal from e
+        logger.exception(e)
         bind_failure: Exception | None = e
     else:
         bind_failure = None
@@ -348,8 +349,6 @@ def _delete_confirmed_vm(
         not_logged_out: str | None = None
         if vm_node is None:
             not_logged_out = f"vm-site '{vm.site}' cannot be bound"
-            if bind_failure is not None:
-                logger.exception(bind_failure)
             _warn_backend_left(vm, f"vm-site '{vm.site}' cannot be bound: {bind_failure}")
             backend_left = True
         else:
@@ -366,7 +365,7 @@ def _delete_confirmed_vm(
                 logout_ran = False
                 try:
                     with vm_node.hold_active():
-                        not_logged_out = _mgr._tailscale_logout(vm, platform, ops_ctx, log=logger.record)
+                        not_logged_out = _mgr._tailscale_logout(vm, platform, ops_ctx, log=logger)
                         logout_ran = True
                 except UserAbort:
                     raise
@@ -395,12 +394,12 @@ def _delete_confirmed_vm(
                             )
                         )
                     raise
-                logger.exception(failure)
                 _warn_backend_left(vm, str(failure))
+                logger.exception(failure)
                 backend_left = True
         if vm.tailscale_host and not_logged_out is not None:
-            logger.warning(f"Tailscale logout was not confirmed: {not_logged_out}")
             _warn_not_logged_out(vm, not_logged_out)
+            logger.warning(f"Tailscale logout was not confirmed: {not_logged_out}")
 
         # The VM's other logs go; this delete's own stays as the record of it.
         from agentworks.execution import oplog

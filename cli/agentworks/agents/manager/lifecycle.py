@@ -449,7 +449,7 @@ def delete_agent(
 
             # The admin tears the agent's sessions down as the agent and owns the console windows.
             admin = execution.vm_access(vm, config, Admin(), log=log.record)
-            agent_sessions = ensure_pids_batch(agent_sessions, db=db, config=config)
+            agent_sessions = ensure_pids_batch(agent_sessions, db=db, config=config, log=log)
             # Snapshot console memberships before db.delete_session cascades them.
             console_pairs = [(c.name, s.name) for s in agent_sessions for c in db.list_consoles_for_session(s.name)]
             unstoppable: list[str] = []
@@ -463,7 +463,8 @@ def delete_agent(
                         force=True,
                         legacy_running_authorized=True,
                     )
-                except Exception:
+                except Exception as error:
+                    log.exception(error)
                     unstoppable.append(session.name)
             if unstoppable:
                 raise StateError(

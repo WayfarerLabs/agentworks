@@ -881,8 +881,8 @@ def delete_console(
             raise
         except Exception as exc:
             teardown_failed = True
-            log.exception(exc)
             output.warn(f"failed to tear down tmux session for '{name}': {exc}")
+            log.exception(exc)
 
         db.delete_console(name)
         if teardown_failed:

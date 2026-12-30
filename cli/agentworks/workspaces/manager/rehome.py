@@ -263,7 +263,7 @@ def _rehome_vm(
             require_unchanged("workspace", ws_name, workspace_fields(ws), workspace_fields(db.get_workspace(ws_name)))
             _guard_vm_status(current_vm)
             _refuse_unusable_paths(probe, old_path, new_path, ws_name=ws_name, remove_old=remove_old)
-            sessions = ensure_pids_batch(db.list_sessions(workspace_name=ws_name), db=db, config=config)
+            sessions = ensure_pids_batch(db.list_sessions(workspace_name=ws_name), db=db, config=config, log=log)
             _refuse_unstopped_sessions(db, config, ws_name, sessions)
             admin = admin_access(vm, config, log)
             # Reserve exclusively: a preflight check cannot rule out a raced-in

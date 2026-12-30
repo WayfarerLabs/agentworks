@@ -223,7 +223,7 @@ def _report_contents(
     )
 
     def log_hint(vm_name: str) -> str:
-        logs = oplog.vm_logs(vm_name)
+        logs = oplog.vm_setup_logs(vm_name)
         return f" Log: {format_host_path(logs[0])}" if logs else ""
 
     for vm in vms:

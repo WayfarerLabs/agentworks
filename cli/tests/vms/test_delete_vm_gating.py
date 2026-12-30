@@ -900,6 +900,29 @@ def test_a_forced_delete_past_a_binding_failure_does_not_log_out(
     assert warned == ["dvm"]
 
 
+def test_a_binding_failure_is_logged_even_when_the_forced_delete_then_refuses(
+    db: Database, make_config, monkeypatch, tmp_path, captured_output: CapturedOutput
+):
+    from agentworks.errors import StateConflictError
+    from agentworks.execution import oplog
+
+    monkeypatch.setattr(oplog, "LOG_DIR", tmp_path / "logs")
+    _seed(db)
+
+    def refuse(*args, **kwargs):
+        db.insert_workspace("late", "/srv/late", "dvm", "ws-late")
+        raise ConfigError("site could not bind")
+
+    monkeypatch.setattr("agentworks.vms.manager.power._live_vm_boundary", refuse)
+    with pytest.raises(StateConflictError):
+        vm_manager.delete_vm(db, make_config(), "dvm", force=True, yes=True, interaction=TtyInteractionPolicy.REFUSE)
+
+    [log] = oplog.vm_logs("dvm")
+    text = log.read_text(encoding="utf-8")
+    assert "ConfigError" in text
+    assert "StateConflictError" in text
+
+
 def test_a_logged_out_vm_is_not_named_for_removal_from_the_tailnet(
     db: Database, make_config, monkeypatch, captured_output: CapturedOutput
 ):

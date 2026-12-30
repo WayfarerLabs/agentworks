@@ -232,7 +232,7 @@ def delete_workspace(
             # The admin tears an agent's session down as that agent and owns the console windows.
             admin = _identity_access(vm, config, None, logger=log)
             sessions = db.list_sessions(workspace_name=name)
-            sessions = ensure_pids_batch(sessions, db=db, config=config)
+            sessions = ensure_pids_batch(sessions, db=db, config=config, log=log)
             # Snapshot console memberships before the FK cascade clears them.
             console_pairs = [(c.name, s.name) for s in sessions for c in db.list_consoles_for_session(s.name)]
             unstoppable: list[str] = []
@@ -246,7 +246,8 @@ def delete_workspace(
                         force=True,
                         legacy_running_authorized=True,
                     )
-                except Exception:
+                except Exception as error:
+                    log.exception(error)
                     unstoppable.append(session.name)
             if unstoppable:
                 raise StateError(
@@ -280,7 +281,8 @@ def delete_workspace(
                     cleanup_session_artifacts(
                         db, session, _session_access(session, vm=vm, config=config, db=db, logger=log)
                     )
-                except Exception:
+                except Exception as error:
+                    log.exception(error)
                     output.warn(
                         f"Private artifact cleanup for session '{session.name}' could not finish. "
                         f"Check ~/{AGENTWORKS_ARTIFACTS}/session/{session.session_uuid} in that session user's "
