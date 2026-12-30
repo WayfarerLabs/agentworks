@@ -65,13 +65,15 @@ class FakeAz:
     As the real one does, it lists one account per subscription and keeps
     credentials apart from that list. With ``one_subscription`` every client
     has the same one, so a sign-in replaces the listed account, whose
-    credential stays.
+    credential stays. With ``no_subscriptions`` a sign-in that does not allow
+    for that stores its credential and then fails.
     """
 
     installed: bool = True
     accounts: list[tuple[str, str]] = field(default_factory=list)
     unlisted: list[str] = field(default_factory=list)
     one_subscription: bool = False
+    no_subscriptions: bool = False
     active: tuple[str, str] | None = None
     refuse_login: bool = False
     after_login: Callable[[], None] = lambda: None
@@ -113,6 +115,9 @@ class FakeAz:
                     # A tool can echo what it was given.
                     return 1, b"", f"AADSTS7000215: invalid secret {_SECRET}".encode()
                 account = (_option(argv, "username"), _option(argv, "tenant"))
+                if self.no_subscriptions and "--allow-no-subscriptions" not in argv:
+                    self.unlisted.append(account[0])
+                    return 1, b"", b"No subscriptions found"
                 if self.one_subscription:
                     self.unlisted += [client for client, _ in self.accounts if client != account[0]]
                     self.accounts = []
@@ -208,8 +213,6 @@ def test_sign_in_sends_the_secret_on_standard_input_only_and_verifies_the_identi
     assert login[:2] == ["login", "--service-principal"]
     assert _option(login, "username") == _CLIENT and _option(login, "tenant") == _TENANT
     assert "--password=@-" in login
-    # A principal with no subscription can still sign in.
-    assert "--allow-no-subscriptions" in login
     expected = [["account", "show"]] if subscription is None else [["account", "set"], ["account", "show"]]
     assert [command[:2] for command in rest] == expected
     if subscription is not None:
@@ -224,6 +227,27 @@ def test_sign_in_sends_the_secret_on_standard_input_only_and_verifies_the_identi
         assert _SECRET not in script.source and _SECRET not in script.env.values()
         assert script.env == {"SCOPE": "scope-value"}
     assert guest.az.active == (_CLIENT, _TENANT)
+
+
+def test_a_principal_with_no_subscription_signs_in_unless_config_requires_one(db, guest) -> None:
+    guest.az.no_subscriptions = True
+    guest.init(db, _config())
+    assert guest.az.active == (_CLIENT, _TENANT)
+
+    guest.az.accounts, guest.az.active = [], None
+    with pytest.raises(ExternalError):
+        guest.init(db, _config(require_subscriptions=True))
+    # The refused attempt leaves no credential behind.
+    assert guest.az.accounts == [] and guest.az.unlisted == []
+
+
+def test_requiring_a_subscription_does_not_sign_out_the_client_already_signed_in(db, guest) -> None:
+    guest.az.accounts = [(_CLIENT, _TENANT)]
+    guest.az.no_subscriptions = True
+    with pytest.raises(ExternalError):
+        guest.init(db, _config(require_subscriptions=True), prior=_config())
+    assert guest.az.accounts == [(_CLIENT, _TENANT)]
+    assert len(guest.incomplete) == 1
 
 
 def test_a_certificate_is_kept_as_a_file_and_signs_in_by_its_path_alone(db, guest) -> None:
