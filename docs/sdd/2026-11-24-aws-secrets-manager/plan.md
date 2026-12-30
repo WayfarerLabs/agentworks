@@ -370,3 +370,26 @@ reviews and required gates precede the renewed handoff. Earlier source, CI and n
 their tested heads and do not establish acceptance of this composition. The standard Ready pipeline
 supplies its next independent disposition. Existing setup, coverage, cleanup and operator
 working/completion requirements remain separate. No SDD closeout lock is added.
+
+## Emitted secret references and Azure CLI alignment, 2026-12-30
+
+The branch integrates main `81a19a7b6738dcec8b3679dfc4c10741c7c6a2d1`, including feature-emitted
+secret references in PR #1099 and Azure CLI installation in PR #1112. Shared core collects emitted
+secret names with each command's ordinary resolution batch and records names instead of values.
+Private inputs and workspace emissions retain their restrictions; declared files retain their
+existing rotation and application lifecycle. Provider implementation, helpers, authentication,
+dependencies, text policy, fallback and selection evidence remain unchanged. The HLA records this
+consumer boundary, and the sample config retains both upstream Azure teaching and this backend.
+
+All three published feedback/fix rounds remain exhausted. This upstream maintenance follows the
+ongoing secret-design alignment instruction; existing published disposition questions remain with
+the operator. The PR was Draft before its head changed. The FRD, complete prior plan prefix and
+Azure's closed records are preserved. Exact-state private reviews and required gates precede the
+renewed handoff. Earlier source, CI and native reports retain their tested heads and do not
+establish acceptance of this composition. The standard Ready pipeline supplies the next independent
+disposition. Existing coverage, cleanup and operator working/completion requirements remain
+separate. No SDD closeout lock is added.
+
+The existing consumer fixture now passes an explicit empty `EmittedEnv` to `SecretTarget`, whose
+shared signature requires that choice. This fixture activates no features; its value, encoding,
+file, selection and fallback assertions are retained.

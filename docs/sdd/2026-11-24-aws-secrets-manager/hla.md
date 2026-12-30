@@ -160,7 +160,7 @@ Authored entries take precedence; conflicting feature entries are refused before
 The backend supplies its ordinary result without a feature-specific lookup, lifecycle or file
 implementation. Its contract, text policy, fallback and selection rules remain unchanged.
 
-The current integration baseline is main `9534bddbc364e2e8f3c73753f47c197fe7f4d9f6`, including
+The previous integration baseline was main `9534bddbc364e2e8f3c73753f47c197fe7f4d9f6`, including
 [feature-private files #1094](https://github.com/WayfarerLabs/agentworks/pull/1094) and the shared
 command/error redaction changes in PRs #1132 and #1125. Feature-private file references register
 with the ordinary resolver. Core creates their per-run files on guest tmpfs, supplies their paths to
@@ -171,6 +171,19 @@ encoding transform for the CLI invocation, including values resolved by worker t
 rendering and diagnostic logs can sanitize them after an operation releases its values. These
 consumer and diagnostic lifetimes remain outside the backend, whose result, strict text policy,
 fallback and selection behavior are unchanged.
+
+The current integration baseline is main `81a19a7b6738dcec8b3679dfc4c10741c7c6a2d1`, including
+[feature-emitted secret references #1099](https://github.com/WayfarerLabs/agentworks/pull/1099) and
+[Azure CLI installation #1112](https://github.com/WayfarerLabs/agentworks/pull/1112). A VM, user or
+session facet may emit a secret name its config references outside its private env and files;
+a workspace facet may name none. Core records the name for persistent facets and resolves winning
+emitted references in each command's ordinary secret batch. A session emission serves only that
+launch. A stored name that no configuration declares retains its emitting owner for repair
+reporting. These environment deliveries use the backend's existing result and encoding path;
+declared files retain their reapplication semantics. Shared core owns emission validation,
+precedence, command redaction and file lifecycle. The Azure feature's guest CLI installation and
+sign-in remain separate from the workstation credentials used by secret backends. Provider code,
+credential selection, dependencies, text policy, fallback and selection evidence are unchanged.
 
 ## Accepted tags selector
 
