@@ -13,9 +13,9 @@ from agentworks.secrets.orchestration import SecretTarget
 if TYPE_CHECKING:
     from collections.abc import Mapping
 
-    from agentworks.env.entry import EmittedValue, EnvEntry
+    from agentworks.env.entry import EnvEntry
     from agentworks.env.identity import ResourceContext
-    from agentworks.env.merge import EmittedEnv
+    from agentworks.feature_setup.model import EmittedByComponent, FeatureComponent
 
 
 def setup_environment_target(target: SecretTarget) -> SecretTarget:
@@ -32,7 +32,7 @@ def setup_environment_target(target: SecretTarget) -> SecretTarget:
 
 
 def setup_environment(
-    target: SecretTarget, values: Mapping[str, str], context: ResourceContext, emitted: EmittedEnv
+    target: SecretTarget, values: Mapping[str, str], context: ResourceContext, emitted: EmittedByComponent
 ) -> dict[str, str]:
     """Render a scope's winners, authored or emitted, and supply core's complete managed identity.
 
@@ -42,16 +42,22 @@ def setup_environment(
     features ran.
     """
 
-    def layer(below: Mapping[str, EmittedValue], scope: dict[str, EnvEntry] | None) -> dict[str, EnvEntry]:
-        authored = {key: entry for key, entry in (scope or {}).items() if not key.startswith("AGENTWORKS_")}
-        return {**{key: emitted_entry(value) for key, value in below.items()}, **authored}
+    def authored(scope: dict[str, EnvEntry] | None) -> dict[str, EnvEntry]:
+        return {key: entry for key, entry in (scope or {}).items() if not key.startswith("AGENTWORKS_")}
+
+    def layer(component: FeatureComponent, scope: dict[str, EnvEntry] | None) -> dict[str, EnvEntry] | None:
+        """A component's authored env over what its features emitted, or ``None`` when setup has neither."""
+        if scope is None and component not in emitted:
+            return None
+        below = {key: emitted_entry(value) for key, value in emitted.get(component, {}).items()}
+        return {**below, **authored(scope)}
 
     winners = effective_env(
-        vm=layer(emitted.vm, target.vm),
-        workspace=layer(emitted.workspace, target.workspace),
-        admin=None if target.admin is None else layer(emitted.user, target.admin),
-        agent=None if target.admin is not None else layer(emitted.user, target.agent),
-        session=layer({}, target.session),
+        vm=layer("vm", target.vm) or {},
+        workspace=layer("workspace", target.workspace),
+        admin=layer("admin", target.admin),
+        agent=layer("agent", target.agent),
+        session=authored(target.session),
     )
     merged = compose_env(winners, values=values, ctx=context)
     return {

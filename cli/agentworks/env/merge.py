@@ -14,31 +14,12 @@ caller overlays the two within each scope before the merge.
 
 from __future__ import annotations
 
-from dataclasses import dataclass, field, replace
-from typing import TYPE_CHECKING, Literal
+from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
-    from collections.abc import Collection, Mapping
+    from collections.abc import Collection
 
-    from agentworks.env.entry import EmittedValue, EnvEntry
-
-type EmittedScope = Literal["vm", "workspace", "user"]
-
-
-@dataclass(frozen=True)
-class EmittedEnv:
-    """What features emitted at the scopes an owner's setup composes, as values.
-
-    ``user`` is the one user the setup runs as, the admin or an agent.
-    """
-
-    vm: Mapping[str, EmittedValue] = field(default_factory=dict)
-    workspace: Mapping[str, EmittedValue] = field(default_factory=dict)
-    user: Mapping[str, EmittedValue] = field(default_factory=dict)
-
-    def with_scope(self, scope: EmittedScope, env: Mapping[str, EmittedValue]) -> EmittedEnv:
-        """This env with ``scope``'s layer replaced."""
-        return replace(self, **{scope: env})
+    from agentworks.env.entry import EnvEntry
 
 
 def effective_env(

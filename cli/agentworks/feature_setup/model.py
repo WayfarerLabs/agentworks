@@ -12,17 +12,12 @@ from agentworks.env.entry import EmittedValue, EnvVarName
 from agentworks.schema import AgwModel
 
 if TYPE_CHECKING:
-    from agentworks.env.merge import EmittedScope
+    from collections.abc import Mapping
 
 type FeatureComponent = Literal["vm", "admin", "agent", "workspace"]
 
-EMITTED_SCOPE: dict[FeatureComponent, EmittedScope] = {
-    "vm": "vm",
-    "admin": "user",
-    "agent": "user",
-    "workspace": "workspace",
-}
-"""The env layer each component's features emit into."""
+type EmittedByComponent = Mapping[FeatureComponent, Mapping[str, EmittedValue]]
+"""What features emitted, under the component whose features they are."""
 
 _Text = Annotated[str, Field(min_length=1)]
 

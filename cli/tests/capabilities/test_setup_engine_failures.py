@@ -15,7 +15,6 @@ from agentworks.capabilities.feature import FeatureEmission
 from agentworks.capabilities.feature.setup import UserFeatureInvocation
 from agentworks.capabilities.harness_integration.setup import UserSetupInvocation
 from agentworks.env.identity import ResourceContext
-from agentworks.env.merge import EmittedEnv
 from agentworks.errors import StateError
 from agentworks.feature_setup.inputs import FeatureInputs
 from agentworks.feature_setup.state import read_feature_setup
@@ -140,7 +139,7 @@ def _feature_engine(db: Database) -> Iterator[Engine]:
             admin_files=invocation.files,
             values={},
             context=context,
-            ancestors=EmittedEnv(),
+            ancestors={},
             operation="fixture",
             failures=failures,
             log_warning=warn,

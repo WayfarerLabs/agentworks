@@ -20,7 +20,7 @@ if TYPE_CHECKING:
     from agentworks.artifacts.state import CapturedArtifacts
     from agentworks.db.instance_state import InstanceKind
     from agentworks.env.identity import ResourceContext
-    from agentworks.env.merge import EmittedEnv
+    from agentworks.feature_setup.model import EmittedByComponent
     from agentworks.harness_setup.model import SetupComponent, SetupFacet
     from agentworks.resources.registry import Registry
     from agentworks.schema import CapabilityConfig
@@ -91,7 +91,9 @@ class SetupInputs:
         own = [reference.name for reference in references if reference.kind == "secret"]
         return (*scope, *secret_declarations(own, registry))
 
-    def environment(self, values: Mapping[str, str], context: ResourceContext, emitted: EmittedEnv) -> dict[str, str]:
+    def environment(
+        self, values: Mapping[str, str], context: ResourceContext, emitted: EmittedByComponent
+    ) -> dict[str, str]:
         """Render setup's winners and supply its complete managed identity.
 
         ``emitted`` is what features emitted at these scopes. It joins the

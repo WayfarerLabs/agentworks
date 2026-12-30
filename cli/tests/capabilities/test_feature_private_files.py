@@ -33,7 +33,6 @@ from agentworks.capabilities.feature.setup import (
     WorkspaceFeatureInvocation,
 )
 from agentworks.env.identity import ResourceContext
-from agentworks.env.merge import EmittedEnv
 from agentworks.errors import ExternalError, UserAbort
 from agentworks.execution import cancellation
 from agentworks.execution.access import Admin, Agent
@@ -178,7 +177,7 @@ class Run:
             admin_files=admin.files(),
             values=_VALUES,
             context=context,
-            ancestors=EmittedEnv(),
+            ancestors={},
             operation="fixture",
             failures=self.failures,
         )

@@ -14,7 +14,6 @@ from agentworks.capabilities.harness_integration.kinds import HarnessIntegration
 from agentworks.capabilities.harness_integration.shell import ShellIntegration
 from agentworks.env.applied import ScopeTable
 from agentworks.env.entry import EnvEntry
-from agentworks.env.merge import EmittedEnv
 from agentworks.errors import ExternalError, StateError
 from agentworks.execution.errors import CommandFailed
 from agentworks.execution.oplog import OperationLogFile as _RealOperationLogFile
@@ -604,7 +603,7 @@ def test_setup_identity_filter_precedes_validation_resolution_and_rendering(
     resolver.register(inputs.secret_declarations(registry))
     resolver.resolve()
     assert resolver.values == {}
-    assert inputs.environment(resolver.values, context, EmittedEnv()) == {
+    assert inputs.environment(resolver.values, context, {}) == {
         "CONFIG": "/home/admin/config",
         **agentworks_identity_env(context),
     }
@@ -632,10 +631,10 @@ def test_setup_projection_preserves_winning_plaintext_and_validation():
     with pytest.raises(ValidationError):
         inputs.environment_target.validate_context(runtime_values(context))
     with pytest.raises(ValidationError):
-        inputs.environment({}, context, EmittedEnv())
+        inputs.environment({}, context, {})
     inputs = SetupInputs("vm", "box", "vm", {}, SecretTarget(vm=target.vm, admin={"CONFIG": EnvEntry("winner")}))
     inputs.environment_target.validate_context(runtime_values(context))
-    assert inputs.environment({}, context, EmittedEnv())["CONFIG"] == "winner"
+    assert inputs.environment({}, context, {})["CONFIG"] == "winner"
 
 
 def test_lifecycle_early_validation_uses_setup_identity_policy(db, registry, vm, monkeypatch):

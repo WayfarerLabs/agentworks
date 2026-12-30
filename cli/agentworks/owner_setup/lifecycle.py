@@ -25,13 +25,12 @@ from agentworks.capabilities.harness_integration.setup import (
     WorkspaceSetupInvocation,
 )
 from agentworks.env import ResourceContext
-from agentworks.env.merge import EmittedEnv
 from agentworks.errors import StateError
 from agentworks.execution.access import Admin, Agent
 from agentworks.feature_setup.dispatch import run_feature_setup
 from agentworks.feature_setup.hints import capture_with_emitted_hints
 from agentworks.feature_setup.inputs import FeatureInputs
-from agentworks.feature_setup.model import EMITTED_SCOPE, FeatureSetupState
+from agentworks.feature_setup.model import FeatureSetupState
 from agentworks.feature_setup.scope_files import scope_files_changed
 from agentworks.feature_setup.state import read_feature_setup, write_feature_setup
 from agentworks.harness_setup.dispatch import run_setup
@@ -56,7 +55,7 @@ if TYPE_CHECKING:
     from agentworks.execution.files import Files
     from agentworks.execution.requests import RunRequest
     from agentworks.execution.results import Result
-    from agentworks.feature_setup.model import FeatureComponent, FeatureRecord
+    from agentworks.feature_setup.model import EmittedByComponent, FeatureComponent, FeatureRecord
     from agentworks.native_locks import NativeLockSet
     from agentworks.owner_setup.outcomes import SetupFailure
     from agentworks.resources.registry import Registry
@@ -505,7 +504,7 @@ def _apply(
     files: Files,
     admin_files: Files,
     context: ResourceContext,
-    ancestors: EmittedEnv,
+    ancestors: EmittedByComponent,
     feature: Callable[[_Execution], FeatureInvocation],
     harness: Callable[[_Execution], SetupInvocation],
     values: Mapping[str, str],
@@ -565,7 +564,7 @@ def _apply(
     if harness_inputs is not None:
         # A component without feature inputs has no feature records, so nothing emitted of its own.
         own = {} if feature_state is None else feature_state.emitted_env(plan.component)
-        emitted = ancestors.with_scope(EMITTED_SCOPE[plan.component], own)
+        emitted = {**ancestors, plan.component: own}
         harness_state = run_setup(
             db,
             registry,
@@ -595,9 +594,9 @@ def _apply(
     )
 
 
-def _vm_emitted(db: Database, vm: VMRow) -> EmittedEnv:
+def _vm_emitted(db: Database, vm: VMRow) -> EmittedByComponent:
     """What the VM's own features emitted, the layer outside every other owner on it."""
-    return EmittedEnv(vm=read_feature_setup(db, "vm", vm.name).emitted_env("vm"))
+    return {"vm": read_feature_setup(db, "vm", vm.name).emitted_env("vm")}
 
 
 def _vm_feature(shared: _Execution) -> FeatureInvocation:
@@ -645,7 +644,7 @@ def apply_vm_setup(
             admin_files=files,
             context=context,
             # The admin's VM layer is what the VM facet's features emitted, in this run included.
-            ancestors=EmittedEnv() if for_vm else _vm_emitted(db, vm),
+            ancestors={} if for_vm else _vm_emitted(db, vm),
             feature=_vm_feature if for_vm else lambda shared: UserFeatureInvocation(**shared, **admin),
             harness=_vm_harness if for_vm else lambda shared: UserSetupInvocation(**shared, **admin),
             values=values,
