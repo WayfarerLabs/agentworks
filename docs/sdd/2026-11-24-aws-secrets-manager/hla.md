@@ -175,8 +175,8 @@ fallback and selection behavior are unchanged.
 The current integration baseline is main `81a19a7b6738dcec8b3679dfc4c10741c7c6a2d1`, including
 [feature-emitted secret references #1099](https://github.com/WayfarerLabs/agentworks/pull/1099) and
 [Azure CLI installation #1112](https://github.com/WayfarerLabs/agentworks/pull/1112). A VM, user or
-session facet may emit a secret name its config references outside its private env and files;
-a workspace facet may name none. Core records the name for persistent facets and resolves winning
+session facet may emit a secret name its config references outside its private env and files; a
+workspace facet may name none. Core records the name for persistent facets and resolves winning
 emitted references in each command's ordinary secret batch. A session emission serves only that
 launch. A stored name that no configuration declares retains its emitting owner for repair
 reporting. These environment deliveries use the backend's existing result and encoding path;
