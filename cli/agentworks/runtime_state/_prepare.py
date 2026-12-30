@@ -221,10 +221,11 @@ def block_unreadable_launches(invocation: RuntimeInvocation, vm_name: str) -> No
     """
     import agentworks.sessions.manager as sessions
 
+    routes = dict(invocation.selection.session_routes)
     for name, session in invocation.sessions.items():
         if (
             invocation.unavailable("session", name)
-            or session_vm_name(invocation, session) != vm_name
+            or routes[name] != vm_name
             or session.desired_runtime_state is not DesiredRuntimeState.RUNNING
         ):
             continue

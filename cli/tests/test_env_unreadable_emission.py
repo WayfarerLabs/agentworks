@@ -189,6 +189,30 @@ def test_a_vm_s_reconcile_launches_its_other_sessions(damaged: World, runtime: A
     assert (("vm-start", "box") in events) is (power is VMStatus.STOPPED)
 
 
+def test_a_session_deleted_during_a_vm_s_reconcile_fails_alone(damaged: World, runtime: Any) -> None:
+    from agentworks.vms import manager as vms
+
+    powers, statuses, _ = runtime
+    powers["box"] = VMStatus.STOPPED
+    db = damaged.db
+    db.insert_workspace("gone", "/srv/gone", "box", "ws-gone")
+    with db.transaction():
+        db._conn.execute("UPDATE sessions SET workspace_name = 'gone' WHERE name = 'run'")
+    _want(damaged, RUNNING)
+    prepare = vms.prepare_vm_runtime
+
+    def deleting(*args: Any, **kwargs: Any) -> Any:
+        if db.get_workspace("gone") is not None:
+            db.delete_workspace("gone")
+        return prepare(*args, **kwargs)
+
+    damaged.monkeypatch.setattr(vms, "prepare_vm_runtime", deleting)
+    with pytest.raises(StateError):
+        _reconcile_box(damaged, dry_run=False)
+
+    assert len(damaged.launched) == 1 and statuses["healthy"] is SessionStatus.RUNNING
+
+
 @pytest.mark.parametrize("dry_run", [False, True])
 def test_a_reconcile_of_a_running_session_needs_no_record(damaged: World, runtime: Any, dry_run: bool) -> None:
     _, statuses, _ = runtime

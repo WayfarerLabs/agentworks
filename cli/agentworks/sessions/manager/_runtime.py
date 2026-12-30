@@ -315,8 +315,9 @@ def require_launch_emission_readable(
 
     ``status`` is the session's as last observed. A session that is running
     and stays so, or whose VM is to stay stopped, launches nothing and needs
-    no such record. This only finds the refusal early: the launch composes
-    what :func:`prepare_session_launch` reads.
+    no such record. One whose status is unknown may need it, so it is refused
+    too. This only finds the refusal early: the launch composes what
+    :func:`prepare_session_launch` reads.
     """
     from agentworks.feature_setup.state import read_feature_setup
 
