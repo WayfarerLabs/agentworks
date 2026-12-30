@@ -42,6 +42,7 @@ if TYPE_CHECKING:
     from pathlib import Path
 
     from agentworks.execution.access import VMAccess
+    from agentworks.schema.reference import ConfigReference
 
 _SID = "939b1597-7c61-5ace-80f4-14617b7b4257"  # a fixed stored uuid
 
@@ -101,7 +102,7 @@ def _session_scope() -> OperationScope:
 # -- config vocabulary -------------------------------------------------------
 
 
-def _refs(blob: dict[str, object]) -> tuple[object, ...]:
+def _refs(blob: dict[str, object]) -> tuple[ConfigReference, ...]:
     return capability_config_references(
         kind="harness-integration",
         name="claude-code",
@@ -111,12 +112,12 @@ def _refs(blob: dict[str, object]) -> tuple[object, ...]:
     )
 
 
-def test_it_implies_no_reference() -> None:
-    """``claude-code`` names no Resource in its config, and extraction is
-    total: it returns ``()`` for the known fields and for a malformed blob
-    alike."""
+def test_only_the_token_implies_a_reference() -> None:
+    """Extraction is total: a malformed blob contributes no edge rather than raising."""
     assert _refs({"model": "x"}) == ()
-    assert _refs({"model": 3, "nonsense": "typo"}) == ()
+    assert _refs({"model": 3, "nonsense": "typo", "auth": "claude-token"}) == ()
+    (reference,) = _refs({"auth": {"oauth_token": "claude-token"}})
+    assert (reference.kind, reference.name) == ("secret", "claude-token")
 
 
 def _validate(blob: dict[str, object]) -> None:
@@ -178,7 +179,15 @@ def test_model_merge_replaces_extra_args_including_with_an_empty_list() -> None:
     assert cast("dict[str, object]", raw)["extra_args"] == []
 
 
-@pytest.mark.parametrize("field", ["remote_control", "vim_mode", "terminal_bell"])
+@pytest.mark.parametrize("auth", ["claude-token", {}, {"oauth_token": ""}, {"oauth_token": "a", "api_key": "b"}])
+def test_validation_rejects_an_auth_block_that_does_not_name_one_token(auth: object) -> None:
+    with pytest.raises(ConfigError):
+        _validate({"auth": auth})
+
+
+@pytest.mark.parametrize(
+    "field", ["remote_control", "vim_mode", "terminal_bell", "skip_onboarding", "trust_workspaces"]
+)
 def test_validation_rejects_non_boolean_preferences(field: str) -> None:
     with pytest.raises(ConfigError):
         _validate({field: "yes"})

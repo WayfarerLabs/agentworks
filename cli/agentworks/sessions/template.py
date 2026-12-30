@@ -225,16 +225,10 @@ class SessionTemplate(DeclaredResource):
         secrets, and a child that overrides the secret NAME depend on its
         override alone.
 
-        The pair's edges are attributed to the layer that SELECTED the
-        integration, which is the granularity the merge has: switching
-        integration discards the accumulated config, so the block belongs
-        to whoever named it. That is exact for every shape a template can
-        write today, because a child that wants to change one key has to
-        restate the selector beside it (a config block without one does
-        not load), which makes the child the selecting layer. A future
-        per-key attribution would need ``extract_references`` to carry the
-        field its edge came from; no shipped integration marks a reference
-        field, so no live edge turns on it.
+        The selector's edge is attributed to the layer that selected the
+        integration, and each config edge to the layer that declared the
+        value it came from, so a token a parent names stays the parent's
+        when a child restates the integration to add other fields.
         """
         from agentworks.resources.reference import (
             inherits_reference,

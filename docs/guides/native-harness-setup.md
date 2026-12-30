@@ -206,6 +206,18 @@ different credential behavior. If logout is outside the requested work, leave cr
 and report the remaining native authentication task. Reading this guide authorizes neither logout
 nor temporary reprovisioning.
 
+## Claude Code startup questions
+
+User and workspace setup never signs Claude in, completes its first-run setup or trusts a folder. A
+session template can: its `claude-code` block's `skip_onboarding`, `trust_workspaces` and `auth`
+fields act at each session launch, for the user the session runs as. The first two edit the same
+file as Claude's user MCP registrations, `~/.claude.json` or `<CLAUDE_CONFIG_DIR>/.claude.json`,
+under the same rules: an override must resolve inside the user's home, a symbolic link is not
+followed, and a file that is not valid JSON is left as it is, which fails the launch. They change
+only Claude's onboarding mark and the started folder's trust, and write nothing when those are
+already set. See [the `claude-code` session settings](resources.md#harness-integrations), which
+cover what trusting a repository allows.
+
 ## Marketplaces and plugins
 
 Claude Code and Codex user configuration has `marketplaces` and `plugins` lists, both empty by

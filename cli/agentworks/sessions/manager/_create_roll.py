@@ -339,9 +339,10 @@ def _start_session_slice(
             # The integration renders its declared template fields before
             # returning the completed command. The op runs BEFORE the insert
             # so a freshly minted harness_integration_state (claude-code's session
-            # id) lands with the new row; it does only read-only work
-            # (a login-shell string for shell, a find probe for
-            # claude-code), so it stays ahead of any tmux mutation.
+            # id) lands with the new row. Beyond reads it may only put a
+            # per-user launch prerequisite in place (codex's recorder,
+            # claude-code's answers to Claude's startup questions), so it
+            # stays ahead of any tmux mutation.
             start_ctx = RunContext(
                 config=config,
                 operation_scope=scope,
@@ -365,6 +366,7 @@ def _start_session_slice(
             artifact_application = validate_session_application(
                 harness_start.artifacts, prepared_artifacts.context, integration=template.harness_integration
             )
+            session_env.update(harness_start.environment)
             if artifact_application.artifacts_dir is not None:
                 session_env["AGENTWORKS_ARTIFACTS_DIR"] = artifact_application.artifacts_dir
 
