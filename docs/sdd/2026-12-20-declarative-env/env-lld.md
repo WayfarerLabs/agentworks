@@ -375,8 +375,8 @@ Its storage is the owner's feature setup record (`feature_setup/state.py`), as i
     guest shows that a launch is needed. `prepare_session_definition` passes `emission=False`, so an
     unreadable record never refuses a session that is already running or whose startup only needs
     recovery. It does refuse a launch before `secret_targets` are collected. A single start resolves
-    after that read, under the same set; a batch worker compares the secrets it needs with those its
-    coordinator resolved, and refuses when they differ.
+    after that read, under the same set; a batch worker refuses when it needs a secret its
+    coordinator did not resolve.
   - That read comes after the intent is recorded and the VM is running, too late to be the first to
     find a record it cannot read. So `require_launch_emission_readable`
     (`sessions/manager/_runtime.py`) reads the records earlier, only to refuse, for a session whose

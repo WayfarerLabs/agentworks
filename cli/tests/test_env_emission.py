@@ -348,6 +348,15 @@ def test_a_launch_refuses_an_emission_that_names_a_secret_it_did_not_resolve(
     assert {env["TOKEN"] for env in world.launched} == {"handed-on-value"}
 
 
+def test_a_batch_start_goes_ahead_when_an_emission_stops_naming_a_secret_it_resolved(world: World) -> None:
+    emit(world.db, "vm", "box", vm={"cloud": {"TOKEN": _named("handed-on")}})
+    _elsewhere_before_the_set(world, _start_batch, lambda db: emit(db, "vm", "box"))
+
+    _start_batch(world)
+
+    assert len(world.launched) == 2 and not any("TOKEN" in env for env in world.launched)
+
+
 @pytest.mark.parametrize("emitter", ["agent", "vm"])
 def test_a_create_refuses_an_owner_s_new_secret_before_it_makes_another_owner(
     world: World, make_config: Callable[..., Config], emitter: str
