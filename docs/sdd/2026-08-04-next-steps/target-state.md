@@ -1,7 +1,7 @@
 # Target State
 
 - Status: North star, accumulating settled rulings
-- Last updated: 2026-12-27
+- Last updated: 2026-12-28
 
 This document describes where Agentworks is going across this saga effort, synthesized from the
 perspectives in `inputs/`. It is the target of these waves, not a forever vision: when
@@ -29,7 +29,7 @@ under each effort is the saga lead's, and the effort's own requirements may chan
 
 The saga is done when an operator can walk away from running sessions, come back from any client,
 see what happened, and stop any session with certainty, and when outside plugins have a stable
-contract to build on. Six efforts deliver that, followed by closeout:
+contract to build on. Seven efforts deliver that, followed by closeout:
 
 1. **Features.** One `feature` capability kind with vm, user, workspace and session facets, with
    `feature/azure` as its first implementation.
@@ -55,20 +55,27 @@ contract to build on. Six efforts deliver that, followed by closeout:
    also rewrite a transcript to remove a secret. That tool should stay simple. Session status also
    grows to include what the harness integration observes. The operator's examples: running but at a
    permission prompt, running but shut down by a security guardrail, and running but not
-   authenticated.
+   authenticated. This effort builds the relay that owns the harness's terminal, which the operator
+   called integral both to observing a harness and to holding user input while Agentworks acts
+   (2026-12-28).
 5. **A first client-server release.** It must provide always-on operation, more than one client, a
    base for a UI, one owner of state, and "an API for scoped programmatic control". Agentworks
    assumes nothing about where the server runs. The operator will use an always-on machine of their
    own, but "we shouldn't assume anything. Users will have to figure that out for themselves."
-6. **The external plugin API.** Destination 7, on the terms already recorded here. The saga lead had
+6. **Session instructions.** A connected product, such as Agention, can have a message that the
+   operator approved in advance sent to a session, for example to nudge one that has stopped. It
+   cannot send text of its own. A session that is not ready refuses it and says why, and parameters
+   are typed and validated (operator, 2026-12-27). The operator put this in the saga on 2026-12-28,
+   having called it what "might be the single biggest culminating value". They will send more
+   detail, so the design waits for that. [Effort seeds](effort-seeds.md) records what is settled.
+7. **The external plugin API.** Destination 7, on the terms already recorded here. The saga lead had
    proposed moving it out. The operator: "let's put the plugin API back in".
 
 **Moved out of this saga.** Each can become its own effort later, and nothing here may foreclose
 them:
 
 - The distiller. The agentic artifacts half of destination 6 has shipped.
-- Structured control and the ACP projection. Sending a session predefined instructions is a narrow
-  part of it that may return: the operator is deciding (2026-12-27).
+- Structured control and the ACP projection, apart from session instructions.
 - The universal event vocabulary beyond what transcripts need, and OpenTelemetry export.
 - VM auto-suspend.
 - Resource limits on sessions.
@@ -80,7 +87,8 @@ The saga lead proposes this as the test of the whole saga, run on live VMs befor
 1. From a laptop, the operator starts Claude Code and Codex sessions through a server, with a
    feature that signs in to a cloud and env that uses secrets. They close the laptop.
 2. A session ends its turn, and another waits at a permission prompt. A connected product with a
-   scoped key sees both, and can tell them apart.
+   scoped key sees both, and can tell them apart. It sends the first an approved instruction, and
+   the agent takes another turn. The same request to the second is refused with the reason.
 3. From a second client, the operator reads what happened in each transcript, attaches, and carries
    on.
 4. The operator stops one session. Every process it started is gone, and the other session is
@@ -94,15 +102,16 @@ Transcripts must also show honestly where they are incomplete.
 Each effort writes its own "Done when" before implementation starts. These are the least it must
 include:
 
-| Effort                         | Finished when                                                                                                 |
-| ------------------------------ | ------------------------------------------------------------------------------------------------------------- |
-| Features                       | Its plan is complete, with `feature/azure` proven on a live VM                                                |
-| Declarative env                | Its plan is complete                                                                                          |
-| Verified stop, step 1          | Real Claude Code and Codex sessions stop completely, on every supported guest or with a clear refusal         |
-| Verified stop, step 2          | Each route on the list the operator approved is closed or documented as open                                  |
-| Transcripts and harness status | A finished conversation can be replayed after its VM restarts, and status shows the operator's three examples |
-| Client-server                  | The "Done when" in its architecture passes                                                                    |
-| Plugin API                     | A first-party plugin works from its own package, using only the published contract                            |
+| Effort                         | Finished when                                                                                                     |
+| ------------------------------ | ----------------------------------------------------------------------------------------------------------------- |
+| Features                       | Its plan is complete, with `feature/azure` proven on a live VM                                                    |
+| Declarative env                | Its plan is complete                                                                                              |
+| Verified stop, step 1          | Real Claude Code and Codex sessions stop completely, on every supported guest or with a clear refusal             |
+| Verified stop, step 2          | Each route on the list the operator approved is closed or documented as open                                      |
+| Transcripts and harness status | A finished conversation can be replayed after its VM restarts, and status shows the operator's three examples     |
+| Client-server                  | The "Done when" in its architecture passes                                                                        |
+| Session instructions           | A key that allows only one approved instruction can nudge an idle Claude Code and Codex session, and nothing else |
+| Plugin API                     | A first-party plugin works from its own package, using only the published contract                                |
 
 **Closeout** still gates the lock. The test trim now belongs to the standing simplification loop,
 not to closeout (operator, 2026-12-27). The 2026-09-14 ruling says closeout may wait on that loop
@@ -708,7 +717,8 @@ be an installed VM program, the same kind of thing as `agw-atc`. If both prove n
 be one program, with one install path and one place in the VM contract, so a wrapper finding is a
 reason to coordinate with the containment effort rather than to build a second guest program.
 (Closed 2026-12-27: transport-take2 merged and locked, so nothing waits on it, and wave 7 left the
-saga. The one-program rule stands for verified stop and transcripts.)
+saga. The one-program rule stands for verified stop and transcripts. On 2026-12-28 the operator
+settled the wrapper question: a relay on the VM owns the harness's terminal.)
 
 ### Observability (destinations 5 and 6)
 

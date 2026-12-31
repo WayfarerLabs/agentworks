@@ -1,7 +1,7 @@
 # Child SDDs
 
 - Status: Active ledger
-- Last updated: 2026-12-27
+- Last updated: 2026-12-28
 
 This is the saga's tracking document, the analog of an ordinary SDD's `plan.md`. Completed
 checkboxes are immutable records, per the standard rule. The saga SDD locks when every entry here is
@@ -23,15 +23,15 @@ What still gates the saga lock, per the remaining scope in `target-state.md` and
       yet. It has draft requirements, a proposed architecture and spike results. Next: a design PR
       that follows this saga's two steps, and a test on real Claude Code and Codex sessions.
       Resource limits, which its plan still lists, are outside this saga
-- [ ] **Session transcripts and harness status.** Not seeded. PR #1127 is input to the seed, except
-      that it makes sensitive content opt-in. The operator ruled that transcripts record content by
-      default. The seed must also settle where transcripts rest, how the protections in
-      `target-state.md` are met, how the operator rewrites a transcript to remove a secret, and the
-      exception to ADR 0013
-- [ ] **Client-server, first release.** The operator accepted the requirements on 2026-12-27 (PR
-      #1131). The architecture is drafted for review. Letting an outside product send a session
-      predefined instructions is to be decided: the operator expects it is likely to join the saga.
-      PR #1130 is input to that decision
+- [ ] **Session transcripts and harness status.** Requirements not written yet. They start from
+      [effort seeds](effort-seeds.md), which takes in the message from PR #1127. They must also
+      settle where transcripts rest, how the protections in `target-state.md` are met, how the
+      operator rewrites a transcript to remove a secret, and the exception to ADR 0013
+- [ ] **Client-server, first release.** The requirements merged on 2026-12-28 (PR #1131), and the
+      architecture is in PR #1133. Next: the effort's own lead writes the plan, starting with the
+      end-to-end slice. It must leave room for session instructions
+- [ ] **Session instructions.** Added by the operator on 2026-12-28. Waits for more detail from
+      them. [Effort seeds](effort-seeds.md) takes in the message from PR #1130
 - [ ] **External plugin API.** Not seeded. Its seed must cover how third-party code is trusted on a
       machine that holds access to every VM
 - [ ] **Security-architecture doc,** with its per-platform inventory of what each provider retains.
