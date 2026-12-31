@@ -3,10 +3,9 @@
 from __future__ import annotations
 
 import concurrent.futures
-import logging
 import os
 import re
-from contextlib import AbstractContextManager, ExitStack, contextmanager
+from contextlib import AbstractContextManager, ExitStack
 from datetime import UTC, datetime
 from functools import partial
 from typing import TYPE_CHECKING, Any, ClassVar
@@ -35,6 +34,7 @@ from agentworks.capabilities.secret_backend import (
     SecretSourceClient,
     TtyInteractionAccess,
 )
+from agentworks.capabilities.secret_backend.logging import quiet_provider_logging
 from agentworks.errors import ConfigError, StateError, UserAbort
 from agentworks.plugins.azure.keyvault_auth import ambient_credential
 from agentworks.plugins.azure.keyvault_config import (
@@ -48,7 +48,7 @@ from agentworks.plugins.azure.keyvault_config import (
 from agentworks.topics import TopicProse
 
 if TYPE_CHECKING:
-    from collections.abc import Callable, Iterable, Iterator, Mapping
+    from collections.abc import Callable, Iterable, Mapping
     from types import TracebackType
 
     from azure.core.credentials import TokenCredential
@@ -72,30 +72,7 @@ _INTERACTION_ONLY_SELECTORS = frozenset(
 """Documented Azure Identity selectors whose credentials can require operator action."""
 
 
-@contextmanager
-def _quiet_provider_logging() -> Iterator[None]:
-    """Contain Azure/MSAL diagnostics during this synchronous provider operation.
-
-    HTTP logging is also disabled per client. Identity emits independent
-    credential failure logs, and caller-installed child handlers must not
-    expose those diagnostics even when Agentworks debug mode is enabled.
-    """
-    names = {"azure", "msal", "msal_extensions"}
-    names.update(
-        name for name in logging.Logger.manager.loggerDict if name.startswith(("azure.", "msal.", "msal_extensions."))
-    )
-    saved: list[tuple[logging.Logger, list[logging.Handler], bool]] = []
-    for name in names:
-        logger = logging.getLogger(name)
-        saved.append((logger, logger.handlers, logger.propagate))
-        logger.handlers = [logging.NullHandler()]
-        logger.propagate = False
-    try:
-        yield
-    finally:
-        for logger, handlers, propagate in saved:
-            logger.handlers = handlers
-            logger.propagate = propagate
+_quiet_provider_logging = partial(quiet_provider_logging, "azure", "msal", "msal_extensions")
 
 
 _PERMISSION_CODES = ("AccessDenied", "ForbiddenByRbac")
