@@ -277,7 +277,6 @@ class ScopeTable:
     emitted: Mapping[str, RecordedVar]     # what the scope's features emitted, the winning feature's
     emitter: tuple[str, str] | None        # the instance whose features those are, None with nothing emitted
     def env(self) -> dict[str, EnvEntry]: ...            # the declared entries
-    def supplied(self) -> dict[str, RecordedVar]: ...    # the declared entries laid over the emitted ones
 
 @dataclass(frozen=True)
 class EnvScopes:
@@ -346,8 +345,8 @@ Its storage is the owner's feature setup record (`feature_setup/state.py`), as i
   not in `applying`, so an owner being applied never takes its earlier emission. A record that
   cannot be read raises, naming its owner. `read_feature_setup` reads that slice alone.
 - `target` puts declared entries alone in the target's tables, which are all that placeholder
-  validation and setup's declaration hashes read. `compose`, `winners` and `launch_record` take
-  `supplied`.
+  validation and setup's declaration hashes read. `compose` and `launch_record` take `winners`, so
+  they count emission too.
 - `handed_on` gives the secret of each emitted entry among `winners`, as a `HandedOnSecretDecl` that
   names the variable and the `emitter`. `target` carries those in `SecretTarget.handed_on`, which
   `compute_needed_secrets` and `require_targets_resolved` add to what the declared tables need. An
