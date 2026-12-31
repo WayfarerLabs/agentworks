@@ -151,7 +151,7 @@ def _init_log_hint(vm_name: str) -> str:
     """Return a log hint suffix like ' See log: <path>' or empty string."""
     from agentworks.execution import oplog
 
-    logs = oplog.vm_logs(vm_name)
+    logs = oplog.vm_setup_logs(vm_name)
     return f" See log: {format_host_path(logs[0])}" if logs else ""
 
 

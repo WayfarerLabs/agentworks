@@ -152,7 +152,7 @@ def test_delete_consent_is_asked_unlocked_and_a_member_change_before_the_lock_re
         return True
 
     monkeypatch.setattr(output, "confirm", confirm)
-    monkeypatch.setattr(mc, "_live_access", lambda *a: None)
+    monkeypatch.setattr(mc, "_live_access", lambda *a, **k: None)
     with pytest.raises(StateConflictError):
         mc.delete_console(db, _StubConfig(), name="con")
     assert db.get_console("con") is not None
@@ -161,7 +161,7 @@ def test_delete_consent_is_asked_unlocked_and_a_member_change_before_the_lock_re
 def test_delete_cancellation_propagates_and_retains_definition(db: Database, monkeypatch):
     _seed_vm(db)
     create_console_record(db, name="con", vm_name="vm1", session_specs=[], add_admin_shell=True)
-    monkeypatch.setattr(mc, "_live_access", lambda *a: (_ for _ in ()).throw(UserAbort("cancelled")))
+    monkeypatch.setattr(mc, "_live_access", lambda *a, **k: (_ for _ in ()).throw(UserAbort("cancelled")))
     with pytest.raises(UserAbort):
         mc.delete_console(db, _StubConfig(), name="con", yes=True)
     assert db.get_console("con") is not None

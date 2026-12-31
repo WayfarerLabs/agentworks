@@ -252,7 +252,7 @@ def _delete_session_runtime(
 
                 # Consoles are admin-owned (carve-out): admin manages
                 # admin's tmux server, whatever the session's mode.
-                kill_session_windows(admin, pairs=[(c, name) for c in member_consoles])
+                kill_session_windows(admin, pairs=[(c, name) for c in member_consoles], log=log)
 
             output.info(f"Session '{name}' deleted")
 

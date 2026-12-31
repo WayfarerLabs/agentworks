@@ -17,7 +17,8 @@ from typing import TYPE_CHECKING
 import pytest
 
 from agentworks.db import Database, SessionMode
-from agentworks.errors import StateError
+from agentworks.errors import ExternalError, StateError
+from agentworks.execution import oplog
 from agentworks.execution.access import Admin, Agent
 from agentworks.execution.errors import RequestRefused
 from agentworks.execution.requests import Command, LoginShell
@@ -33,6 +34,7 @@ from tests.vm_access_support import PARK_TOKEN, Call, command_line
 
 if TYPE_CHECKING:
     from collections.abc import Callable
+    from pathlib import Path
 
     from tests.conftest import CapturedOutput
 
@@ -89,6 +91,26 @@ def test_delete_console_live_kills_tmux_session(db: Database, scripted_guest: _S
     kill_session = [c for c in scripted_guest.commands if "kill-session -t '=aw-console-con'" in c]
     assert len(kill_session) == 1
     assert db.get_console("con") is None
+
+
+def test_a_failed_console_teardown_is_in_the_delete_log(
+    db: Database, scripted_guest: _ScriptedGuest, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """The delete carries on past the failure, so its log is where the failure stays."""
+    monkeypatch.setattr(oplog, "LOG_DIR", tmp_path / "logs")
+    _seed_vm(db, with_tailscale=True)
+    _seed_sessions(db, ["a"])
+    create_console(db, name="con", vm_name="vm1", session_specs=["a"])
+
+    def fail(*args: object) -> None:
+        raise ExternalError("tmux is gone")
+
+    monkeypatch.setattr("agentworks.sessions.multi_console.attach._teardown_console_tmux", fail)
+    delete_console(db, _StubConfig(), name="con", yes=True)
+
+    assert db.get_console("con") is None
+    [log] = oplog.vm_logs("vm1", stem="console-delete")
+    assert "ExternalError" in log.read_text(encoding="utf-8")
 
 
 def _seed_agent_session_console(db: Database) -> None:

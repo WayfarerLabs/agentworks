@@ -91,6 +91,15 @@ def deletion(db, tmp_path, monkeypatch):
         def record(self, request, result):
             pass
 
+        def step(self, name):
+            pass
+
+        def warning(self, msg):
+            pass
+
+        def exception(self, error):
+            pass
+
         def sanitize(self, text):
             return text
 

@@ -45,12 +45,15 @@ if TYPE_CHECKING:
     from agentworks.config import Config
     from agentworks.db import ConsoleSessionRow, Database, SessionRow, ShellEntry, VMRow
     from agentworks.execution.access import VMAccess
+    from agentworks.execution.requests import RunRequest
+    from agentworks.execution.results import Result
     from agentworks.machine_output import JsonObject
     from agentworks.resources.registry import Registry
     from agentworks.secrets import SecretTarget
     from agentworks.secrets.policy import TtyInteractionPolicy
     from agentworks.secrets.resolver import Resolver
     from agentworks.sessions.manager import SessionTmuxServer
+    from agentworks.vms.initializer.steps import InitLog
     from agentworks.vms.nodes import LiveVMNode
 
     from ._access import ConsoleAccess
@@ -355,6 +358,7 @@ def kill_session_windows(
     admin: VMAccess,
     *,
     pairs: list[tuple[str, str]],
+    log: InitLog | None = None,
 ) -> None:
     """Best-effort: kill each ``(console_name, session_name)`` window in live tmux, on the admin's access.
 
@@ -367,8 +371,8 @@ def kill_session_windows(
     killed it manually) doesn't fail the cleanup.
 
     AgentworksError propagates, a request that does not complete included;
-    other surprises are warned and swallowed because the DB has already
-    settled by the time we reach here.
+    other surprises are warned, written to ``log`` when the caller keeps one,
+    and swallowed because the DB has already settled by the time we reach here.
     """
     from agentworks.sessions.tmux import access_run_command
 
@@ -398,6 +402,8 @@ def kill_session_windows(
         affected = sorted({c for c, _ in pairs})
         recovery = "; ".join(f"agw console restart {shlex.quote(c)}" for c in affected)
         output.warn(f"live console window cleanup failed: {exc}. Stale windows may persist; rebuild with: {recovery}")
+        if log is not None:
+            log.exception(exc)
 
 
 @contextlib.contextmanager
@@ -484,7 +490,9 @@ def _console_pane_access(
     return access
 
 
-def _live_access(db: Database, config: Config, vm_name: str) -> tuple[VMRow, VMAccess] | None:
+def _live_access(
+    db: Database, config: Config, vm_name: str, *, log: Callable[[RunRequest, Result], None] | None = None
+) -> tuple[VMRow, VMAccess] | None:
     """Return (vm, the admin's access) for best-effort live sync without auto-starting the VM.
 
     Returns None if the VM record is missing or has no Tailscale address.
@@ -499,7 +507,7 @@ def _live_access(db: Database, config: Config, vm_name: str) -> tuple[VMRow, VMA
     if vm is None or vm.tailscale_host is None:
         return None
     require_vm_ssh_boundary(db, config, vm)
-    return vm, execution.vm_access(vm, config, Admin())
+    return vm, execution.vm_access(vm, config, Admin(), log=log)
 
 
 @contextlib.contextmanager
@@ -844,6 +852,7 @@ def delete_console(
     session, for the offer to delete a console a command left empty.
     """
     from agentworks.recheck import console_fields, require_unchanged
+    from agentworks.vms.manager import operation_log
 
     from ._helpers import locked_console, probe_console
 
@@ -852,7 +861,10 @@ def delete_console(
     probe_console(db, name)
     if not yes and not output.confirm(f"Delete console '{name}'?"):
         raise UserAbort("delete cancelled")
-    with locked_console(db, name) as (console, _held):
+    with (
+        locked_console(db, name) as (console, _held),
+        operation_log(console.vm_name, "console-delete") as log,
+    ):
         require_unchanged("console", name, read, console_fields(db, name))
         console = _require_console(db, name)
         if only_if_empty and db.list_console_sessions(name):
@@ -865,7 +877,7 @@ def delete_console(
         # Best-effort tmux teardown. Don't block the DB delete on VM reachability.
         teardown_failed = False
         try:
-            live = _mc._live_access(db, config, console.vm_name)
+            live = _mc._live_access(db, config, console.vm_name, log=log.record)
             if live is not None:
                 _vm, admin = live
                 _teardown_console_tmux(admin, name)
@@ -874,6 +886,7 @@ def delete_console(
         except Exception as exc:
             teardown_failed = True
             output.warn(f"failed to tear down tmux session for '{name}': {exc}")
+            log.exception(exc)
 
         db.delete_console(name)
         if teardown_failed:

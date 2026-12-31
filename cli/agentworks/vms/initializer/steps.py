@@ -55,7 +55,7 @@ WARNING_TAIL_LINES = 3
 
 
 class InitLog(OperationLog, Protocol):
-    """The operation log initialization writes, Phase B's and an agent's (``OperationLogFile`` satisfies it).
+    """The operation log ``vms.manager.operation_log`` gives a command (``OperationLogFile`` satisfies it).
 
     Steps write it; native setup reads its redactions
     (``owner_setup.lifecycle.SetupLog``), and the outcome counts its
@@ -63,6 +63,8 @@ class InitLog(OperationLog, Protocol):
     """
 
     def warning(self, msg: str) -> None: ...
+
+    def exception(self, error: BaseException) -> None: ...
 
     def sanitize(self, text: str) -> str: ...
 

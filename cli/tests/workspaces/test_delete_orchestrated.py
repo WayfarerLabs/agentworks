@@ -18,7 +18,7 @@ import pytest
 
 from agentworks.db import InitStatus, VMStatus
 from agentworks.errors import StateError, UserAbort
-from agentworks.execution import trust
+from agentworks.execution import oplog, trust
 from agentworks.execution.access import Admin
 from agentworks.execution.errors import CommandFailed, TrustMissing
 from agentworks.execution.results import Completed, Result
@@ -83,9 +83,11 @@ def test_delete_on_a_vm_with_no_host_key_record_refuses_before_touching_the_row_
     guest: Guest,
     monkeypatch: pytest.MonkeyPatch,
     captured_output,  # noqa: ANN001
+    tmp_path: Path,
 ) -> None:
     """The remote cleanup is best-effort over SSH errors, so a missing record
     must refuse up front: deleting the row would orphan the VM-side directory."""
+    monkeypatch.setattr(oplog, "LOG_DIR", tmp_path / "logs")
     config = make_config()
     seed(db)
     trust.remove("box")
@@ -97,6 +99,8 @@ def test_delete_on_a_vm_with_no_host_key_record_refuses_before_touching_the_row_
     with pytest.raises(TrustMissing):
         workspace_manager.delete_workspace(db, config, "ws1", yes=True, interaction=TtyInteractionPolicy.REFUSE)
 
+    [log] = oplog.vm_logs("box", stem="workspace-delete")
+    assert "TrustMissing" in log.read_text(encoding="utf-8")
     assert db.get_workspace("ws1") is not None
     assert guest.requests == []
     assert resolve_counter == []

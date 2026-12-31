@@ -87,10 +87,11 @@ def _prepare_vm(
     ``(ws, vm_node, admin, log)`` INSIDE ``gated_vm_boundary``'s held-active
     span, which replaces the imperative bind + point gate and the
     callers' own ``vm_active`` holds. ``admin`` is the admin's access,
-    logging to ``log``, the ``operation``'s own log, which redacts what the
-    boundary resolved. The scope is SESSION-level, built here from the
-    session row once the vm/workspace rows it names are resolved: the
-    ops are about the session, not the VM they walk.
+    logging to ``log``, the ``operation``'s own log, which opens before the
+    boundary resolves anything and redacts every secret a CLI command
+    resolves. The scope is SESSION-level, built here from the session row
+    once the vm/workspace rows it names are resolved: the ops are about the
+    session, not the VM they walk.
     """
     from agentworks.bootstrap import load_request_registry
 
@@ -110,17 +111,19 @@ def _prepare_vm(
         )
 
     registry = load_request_registry(config, live_database=db)
-    with gated_vm_boundary(
-        db,
-        config,
-        registry,
-        vm,
-        scope=_session_scope(db, session, ws, vm),
-        interaction=interaction,
-    ) as (vm_node, resolver, _context):
-        redactions = tuple(value for value in resolver.values.values() if value)
-        with operation_log(vm.name, operation, redactions=redactions) as log:
-            yield ws, vm_node, _mgr._identity_access(vm_node.row, config, None, logger=log), log
+    with (
+        # Opened first, so it records a VM that could not be reached or started.
+        operation_log(vm.name, operation) as log,
+        gated_vm_boundary(
+            db,
+            config,
+            registry,
+            vm,
+            scope=_session_scope(db, session, ws, vm),
+            interaction=interaction,
+        ) as (vm_node, _resolver, _context),
+    ):
+        yield ws, vm_node, _mgr._identity_access(vm_node.row, config, None, logger=log), log
 
 
 def _require_session(db: Database, name: str) -> SessionRow:

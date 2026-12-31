@@ -454,6 +454,16 @@ def test_a_vms_logs_are_matched_by_their_exact_name_so_a_longer_name_never_share
     assert [path.name for path in oplog.vm_logs("dev-2")] == [others[0]]
 
 
+def test_a_vms_setup_logs_leave_out_a_later_delete(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """A failed create stays the log to read after a delete that failed too."""
+    monkeypatch.setattr("agentworks.execution.oplog.LOG_DIR", tmp_path)
+    setup = ["dev-20261101T090000Z-vm-create.log", "dev-20261102T090000Z-vm-reinit.log"]
+    for name in (*setup, "dev-20261103T090000Z-vm-delete.log"):
+        (tmp_path / name).write_text("")
+
+    assert [path.name for path in oplog.vm_setup_logs("dev")] == list(reversed(setup))
+
+
 def test_a_directory_named_like_a_log_is_not_one(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr("agentworks.execution.oplog.LOG_DIR", tmp_path)
     (tmp_path / "dev-20261101T090000Z-vm-create.log").mkdir()

@@ -80,9 +80,10 @@ def vm_logs(vm_name: str, *, stem: str | None = None) -> list[Path]:
     A file counts only when its whole name is
     ``<vm_name>-<timestamp>-<pid>-<suffix>-<stem>.log``, or
     ``<vm_name>-<timestamp>-<stem>.log`` as earlier releases named it, so VM
-    ``dev`` never claims VM ``dev-2``'s logs, and only when it is a file
-    or a link, which ``vm delete`` can unlink, never a directory so named. A
-    missing directory has none.
+    ``dev`` never claims VM ``dev-2``'s logs, and only when it is a file,
+    never a directory so named. They stay when the VM is deleted, so a VM
+    given the name again has the earlier one's too. A missing directory has
+    none.
     """
     if not LOG_DIR.is_dir():
         return []
@@ -92,9 +93,14 @@ def vm_logs(vm_name: str, *, stem: str | None = None) -> list[Path]:
         re.ASCII,
     )
     return sorted(
-        (path for path in LOG_DIR.iterdir() if shape.fullmatch(path.name) and (path.is_file() or path.is_symlink())),
+        (path for path in LOG_DIR.iterdir() if shape.fullmatch(path.name) and path.is_file()),
         reverse=True,
     )
+
+
+def vm_setup_logs(vm_name: str) -> list[Path]:
+    """``vm_name``'s create and reinit logs, newest first: the ones that explain a VM whose setup did not complete."""
+    return sorted((*vm_logs(vm_name, stem="vm-create"), *vm_logs(vm_name, stem="vm-reinit")), reverse=True)
 
 
 class _PropagatingFileHandler(logging.FileHandler):
@@ -193,6 +199,10 @@ class OperationLogFile:
         """Log an error message."""
         self._write(f"[{_clock()}] ERROR: {msg}\n")
 
+    def exception(self, error: BaseException) -> None:
+        """Log ``error``'s traceback. :meth:`close` logs the one in flight; call this for one that ends here."""
+        self._write(f"[{_clock()}] EXCEPTION:\n{''.join(traceback.format_exception(error))}\n")
+
     @property
     def warnings(self) -> list[str]:
         return list(self._warnings)
@@ -209,10 +219,9 @@ class OperationLogFile:
         the shared ``error.log``, which is the fallback for failures before
         any operation log exists.
         """
-        exc_type, exc, exc_tb = sys.exc_info()
-        if exc is not None:
-            tb_text = "".join(traceback.format_exception(exc_type, exc, exc_tb))
-            self._write(f"[{_clock()}] EXCEPTION:\n{tb_text}\n")
+        error = sys.exception()
+        if error is not None:
+            self.exception(error)
 
         lines = [f"\n# Finished: {datetime.now(tz=UTC).strftime('%Y-%m-%d %H:%M:%S UTC')}"]
         if self._warnings:

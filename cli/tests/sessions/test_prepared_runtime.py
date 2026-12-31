@@ -5,6 +5,7 @@ from __future__ import annotations
 from dataclasses import replace
 from types import SimpleNamespace
 from typing import TYPE_CHECKING, cast
+from unittest.mock import Mock
 
 import pytest
 
@@ -395,7 +396,7 @@ def test_batch_pid_repair_propagates_cancellation(tmp_path, monkeypatch):
 
     monkeypatch.setattr(_pids, "_repair_session_pid", cancel)
     with pytest.raises(UserAbort) as caught:
-        manager.ensure_pids_batch([_session(db)], db=db, config=SimpleNamespace())
+        manager.ensure_pids_batch([_session(db)], db=db, config=SimpleNamespace(), log=Mock())
     assert caught.value is failure
     db.close()
 

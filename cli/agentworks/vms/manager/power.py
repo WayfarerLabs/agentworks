@@ -41,7 +41,9 @@ if TYPE_CHECKING:
 
     from agentworks.config import Config
     from agentworks.db import Database, VMRow
+    from agentworks.native_locks import LockRequest
     from agentworks.secrets.policy import TtyInteractionPolicy
+    from agentworks.vms.initializer.steps import InitLog
     from agentworks.vms.nodes import LiveVMNode
 
     from .runtime import VMRuntimeContext
@@ -225,11 +227,13 @@ def delete_vm(
     ``force`` the children go too, and the row and record go whatever kept
     the backend delete from completing, with a warning naming those
     identifiers. ``UserAbort`` always propagates and keeps the row.
+
+    A confirmed delete keeps an operation log, failures it carries on past
+    included. The VM's logs all stay, and ``vm logs`` still finds them by
+    its name.
     """
-    import agentworks.vms.manager as _mgr
     from agentworks.native_locks import probe_locks
     from agentworks.native_locks.rows import vm_exclusive
-    from agentworks.vms.nodes import lock_through
 
     require_exact_tty_interaction_policy(interaction)
     vm = _require_vm(db, name)
@@ -268,8 +272,40 @@ def delete_vm(
         if not output.confirm(msg):
             raise UserAbort("delete cancelled")
 
-    from agentworks.recheck import require_unchanged, require_vm_unchanged
+    with operation_log(name, "vm-delete") as logger:
+        _delete_confirmed_vm(
+            db,
+            config,
+            vm,
+            request,
+            children=(ws_count, ag_count, ts_count),
+            force=force,
+            interaction=interaction,
+            logger=logger,
+        )
 
+
+def _delete_confirmed_vm(
+    db: Database,
+    config: Config,
+    vm: VMRow,
+    request: LockRequest,
+    *,
+    children: tuple[int, int, int],
+    force: bool,
+    interaction: TtyInteractionPolicy,
+    logger: InitLog,
+) -> None:
+    """:func:`delete_vm` from the binding on, for the ``vm`` and ``children`` counts the confirmation showed.
+
+    ``logger`` is the delete's own log. It opens before the binding, so it
+    holds whatever kept the delete from starting.
+    """
+    import agentworks.vms.manager as _mgr
+    from agentworks.recheck import require_unchanged, require_vm_unchanged
+    from agentworks.vms.nodes import lock_through
+
+    name = vm.name
     # The binding resolves the site's secrets, so it runs before the lock.
     vm_node: LiveVMNode | None = None
     try:
@@ -289,6 +325,7 @@ def delete_vm(
             )
             refusal.add_hint(_finish_delete_hint(vm, fix="Fix the site", logged_out=False))
             raise refusal from e
+        logger.exception(e)
         bind_failure: Exception | None = e
     else:
         bind_failure = None
@@ -300,7 +337,7 @@ def delete_vm(
         require_unchanged(
             "vm",
             name,
-            (ws_count, ag_count, ts_count),
+            children,
             (db.count_workspaces_on_vm(name), db.count_agents_on_vm(name), db.count_sessions_on_vm(name)),
         )
         vm = _require_vm(db, name)
@@ -323,10 +360,11 @@ def delete_vm(
             # helper reads its status first), and its delete below refuses or
             # finds the guest gone.
             if vm.tailscale_host:
+                logger.step("Log out of Tailscale")
                 logout_ran = False
                 try:
                     with vm_node.hold_active():
-                        not_logged_out = _mgr._tailscale_logout(vm, platform, ops_ctx)
+                        not_logged_out = _mgr._tailscale_logout(vm, platform, ops_ctx, log=logger)
                         logout_ran = True
                 except UserAbort:
                     raise
@@ -334,10 +372,12 @@ def delete_vm(
                     # A hold that fails only as it is released, after the logout
                     # ran, leaves the logout's own result standing: the delete
                     # below ends the VM the hold was keeping up.
+                    logger.exception(e)
                     if not logout_ran:
                         not_logged_out = f"the VM could not be held for its logout ({e})"
             # NOT best-effort: a platform delete that cannot remove the backend
             # VM raises (VMPlatform.delete), which keeps the row unless forced.
+            logger.step("Delete the backend")
             try:
                 platform.delete(vm, ops_ctx)
             except UserAbort:
@@ -354,18 +394,11 @@ def delete_vm(
                         )
                     raise
                 _warn_backend_left(vm, str(failure))
+                logger.exception(failure)
                 backend_left = True
         if vm.tailscale_host and not_logged_out is not None:
             _warn_not_logged_out(vm, not_logged_out)
-
-        # Clean up logs
-        from agentworks.execution import oplog
-
-        vm_logs = oplog.vm_logs(name)
-        for log in vm_logs:
-            log.unlink(missing_ok=True)
-        if vm_logs:
-            output.info(f"Cleaned up {len(vm_logs)} log(s)")
+            logger.warning(f"Tailscale logout was not confirmed: {not_logged_out}")
 
         for workspace in db.list_workspaces(vm_name=name):
             # Check the character grammar directly. validate_name's creation-time

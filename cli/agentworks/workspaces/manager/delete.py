@@ -153,6 +153,8 @@ def delete_workspace(
         for session in db.list_sessions(workspace_name=name):
             resolve_session_tmux_server(db, session)
     with contextlib.ExitStack() as _keepalive_stack:
+        # First in, so it records a VM that could not be reached or started.
+        log = _keepalive_stack.enter_context(operation_log(ws.vm_name, "workspace-delete"))
         node = vm_node
         if vm is not None:
             if vm_node is None:
@@ -211,7 +213,6 @@ def delete_workspace(
         require_unchanged("workspace", name, session_names, [s.name for s in db.list_sessions(workspace_name=name)])
         require_request_unchanged("workspace", name, request, workspace_delete_request(db, ws, stored_path))
         _require_offered_granters(db, name, only_with_granters)
-        log = _keepalive_stack.enter_context(operation_log(ws.vm_name, "workspace-delete"))
         if vm is not None and legacy_path is not None:
             from agentworks.workspaces.backends.vm import admin_access
 
@@ -231,7 +232,7 @@ def delete_workspace(
             # The admin tears an agent's session down as that agent and owns the console windows.
             admin = _identity_access(vm, config, None, logger=log)
             sessions = db.list_sessions(workspace_name=name)
-            sessions = ensure_pids_batch(sessions, db=db, config=config)
+            sessions = ensure_pids_batch(sessions, db=db, config=config, log=log)
             # Snapshot console memberships before the FK cascade clears them.
             console_pairs = [(c.name, s.name) for s in sessions for c in db.list_consoles_for_session(s.name)]
             unstoppable: list[str] = []
@@ -245,7 +246,8 @@ def delete_workspace(
                         force=True,
                         legacy_running_authorized=True,
                     )
-                except Exception:
+                except Exception as error:
+                    log.exception(error)
                     unstoppable.append(session.name)
             if unstoppable:
                 raise StateError(
@@ -279,12 +281,13 @@ def delete_workspace(
                     cleanup_session_artifacts(
                         db, session, _session_access(session, vm=vm, config=config, db=db, logger=log)
                     )
-                except Exception:
+                except Exception as error:
                     output.warn(
                         f"Private artifact cleanup for session '{session.name}' could not finish. "
                         f"Check ~/{AGENTWORKS_ARTIFACTS}/session/{session.session_uuid} in that session user's "
                         "home; remaining files will no longer have managed cleanup evidence after deletion."
                     )
+                    log.exception(error)
         db.delete_sessions_for_workspace(name)
 
         # Best-effort: take down dangling 'Waiting for session...' windows in any
@@ -293,7 +296,7 @@ def delete_workspace(
         if admin is not None and console_pairs:
             from agentworks.sessions.multi_console import kill_session_windows
 
-            kill_session_windows(admin, pairs=console_pairs)
+            kill_session_windows(admin, pairs=console_pairs, log=log)
 
         # Revoke agent workspace grants (agents are VM-scoped, not deleted with
         # workspaces), then remove the workspace from the VM. A removal that

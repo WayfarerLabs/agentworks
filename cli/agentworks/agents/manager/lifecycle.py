@@ -21,7 +21,7 @@ from agentworks.errors import (
 )
 from agentworks.naming import validate_name
 from agentworks.owner_setup.outcomes import SetupFailure, raise_setup_failures, redacted_errors
-from agentworks.vms.manager import gated_vm_boundary
+from agentworks.vms.manager import gated_vm_boundary, operation_log
 
 from ._common import MAX_AGENT_NAME_LENGTH, _require_vm, agent_is_unused, agent_scope
 
@@ -381,6 +381,8 @@ def delete_agent(
     from agentworks.recheck import agent_fields, require_request_unchanged, require_unchanged, require_vm_unchanged
 
     with contextlib.ExitStack() as held:
+        # First in, so it records a VM that could not be reached or started.
+        log = held.enter_context(operation_log(vm.name, "agent-delete"))
         # Refuse a session row the owner rule rejects before any VM work.
         from agentworks.sessions.manager import resolve_session_tmux_server
 
@@ -447,77 +449,71 @@ def delete_agent(
         # The sessions torn down below, as their rows are now; their names are the ones confirmed.
         agent_sessions = [s for s in db.list_sessions() if s.agent_name == name]
 
-        from agentworks.execution.oplog import OperationLogFile
+        output.info(f"Deleting agent '{name}' on VM '{vm.name}'...")
+        # Kill running sessions for this agent (status-aware)
+        if agent_sessions:
+            import agentworks.execution as execution
+            from agentworks.execution.access import Admin
+            from agentworks.sessions.manager import _teardown_session, ensure_pids_batch
 
-        log = OperationLogFile(vm.name, "agent-delete")
-        try:
-            output.info(f"Deleting agent '{name}' on VM '{vm.name}'...")
-            # Kill running sessions for this agent (status-aware)
-            if agent_sessions:
-                import agentworks.execution as execution
-                from agentworks.execution.access import Admin
-                from agentworks.sessions.manager import _teardown_session, ensure_pids_batch
-
-                # The admin tears the agent's sessions down as the agent and owns the console windows.
-                admin = execution.vm_access(vm, config, Admin(), log=log.record)
-                agent_sessions = ensure_pids_batch(agent_sessions, db=db, config=config)
-                # Snapshot console memberships before db.delete_session cascades them.
-                console_pairs = [(c.name, s.name) for s in agent_sessions for c in db.list_consoles_for_session(s.name)]
-                unstoppable: list[str] = []
-                for session in agent_sessions:
-                    try:
-                        _teardown_session(
-                            session,
-                            access=admin,
-                            target_owns_session=False,
-                            db=db,
-                            force=True,
-                            legacy_running_authorized=True,
-                        )
-                    except Exception:
-                        unstoppable.append(session.name)
-                if unstoppable:
-                    raise StateError(
-                        f"cannot delete agent '{name}': {len(unstoppable)} session(s) could not be stopped "
-                        f"({', '.join(unstoppable)}).",
-                        entity_kind="agent",
-                        entity_name=name,
-                        hint="Resolve the stuck sessions manually before retrying.",
+            # The admin tears the agent's sessions down as the agent and owns the console windows.
+            admin = execution.vm_access(vm, config, Admin(), log=log.record)
+            agent_sessions = ensure_pids_batch(agent_sessions, db=db, config=config, log=log)
+            # Snapshot console memberships before db.delete_session cascades them.
+            console_pairs = [(c.name, s.name) for s in agent_sessions for c in db.list_consoles_for_session(s.name)]
+            unstoppable: list[str] = []
+            for session in agent_sessions:
+                try:
+                    _teardown_session(
+                        session,
+                        access=admin,
+                        target_owns_session=False,
+                        db=db,
+                        force=True,
+                        legacy_running_authorized=True,
                     )
-                for session in agent_sessions:
-                    db.delete_session(session.name)
-                output.detail(f"Deleted {len(agent_sessions)} session(s)")
+                except Exception as error:
+                    log.exception(error)
+                    unstoppable.append(session.name)
+            if unstoppable:
+                raise StateError(
+                    f"cannot delete agent '{name}': {len(unstoppable)} session(s) could not be stopped "
+                    f"({', '.join(unstoppable)}).",
+                    entity_kind="agent",
+                    entity_name=name,
+                    hint="Resolve the stuck sessions manually before retrying.",
+                )
+            for session in agent_sessions:
+                db.delete_session(session.name)
+            output.detail(f"Deleted {len(agent_sessions)} session(s)")
 
-                # Best-effort: take down dangling 'Waiting for session...' windows in
-                # any console that listed one of these sessions.
-                if console_pairs:
-                    from agentworks.sessions.multi_console import kill_session_windows
+            # Best-effort: take down dangling 'Waiting for session...' windows in
+            # any console that listed one of these sessions.
+            if console_pairs:
+                from agentworks.sessions.multi_console import kill_session_windows
 
-                    kill_session_windows(admin, pairs=console_pairs)
+                kill_session_windows(admin, pairs=console_pairs, log=log)
 
-            # Remove from all workspace groups
-            from agentworks.agents.grants import remove_from_workspace_group
-            from agentworks.agents.initializer import delete_agent_on_vm
+        # Remove from all workspace groups
+        from agentworks.agents.grants import remove_from_workspace_group
+        from agentworks.agents.initializer import delete_agent_on_vm
 
-            try:
-                for ws_name in db.list_granted_workspaces(name):
-                    remove_from_workspace_group(vm, config, db, agent.linux_user, ws_name, logger=log)
-                delete_agent_on_vm(vm, config, agent.linux_user, agent_name=name, logger=log)
-            except AgentworksError as error:
-                error.add_hint(f"The agent's row was kept; run 'agw agent delete {name}' again.")
-                raise
+        try:
+            for ws_name in db.list_granted_workspaces(name):
+                remove_from_workspace_group(vm, config, db, agent.linux_user, ws_name, logger=log)
+            delete_agent_on_vm(vm, config, agent.linux_user, agent_name=name, logger=log)
+        except AgentworksError as error:
+            error.add_hint(f"The agent's row was kept; run 'agw agent delete {name}' again.")
+            raise
 
-            db.delete_agent(name)
+        db.delete_agent(name)
 
-            # Refresh operator SSH config so the per-agent block disappears.
-            from agentworks.ssh_config import sync_ssh_config_or_warn
+        # Refresh operator SSH config so the per-agent block disappears.
+        from agentworks.ssh_config import sync_ssh_config_or_warn
 
-            sync_ssh_config_or_warn(config, db)
+        sync_ssh_config_or_warn(config, db)
 
-            output.info(f"Agent '{name}' deleted")
-
-        finally:
-            log.close()
+        output.info(f"Agent '{name}' deleted")
 
 
 def reinit_agent(

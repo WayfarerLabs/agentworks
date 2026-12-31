@@ -6,6 +6,7 @@ import contextlib
 import sqlite3
 from types import SimpleNamespace
 from typing import TYPE_CHECKING, cast
+from unittest.mock import Mock
 from uuid import uuid4
 
 import pytest
@@ -251,6 +252,8 @@ def test_batch_repair_retains_best_effort_for_ordinary_ownership_refusal(
     monkeypatch.setattr(tmux, "_matches_launch_attempt", lambda **kwargs: False)
     monkeypatch.setattr("agentworks.vms.manager.require_vm_ssh_boundary", lambda *args, **kwargs: None)
     install_access_recorder(monkeypatch).answer = _access("repair").answer
-    result = _pids.ensure_pids_batch([session], db=db, config=cast("Config", SimpleNamespace()))
+    log = Mock()
+    result = _pids.ensure_pids_batch([session], db=db, config=cast("Config", SimpleNamespace()), log=log)
     assert result == [session]
+    log.exception.assert_called_once()
     assert db.get_session(session.name) == session

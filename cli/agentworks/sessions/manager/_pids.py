@@ -21,6 +21,7 @@ if TYPE_CHECKING:
     from agentworks.execution.access import VMAccess
     from agentworks.sessions.tmux import RunCommand
     from agentworks.vms.initializer.phase_a import OperationLog
+    from agentworks.vms.initializer.steps import InitLog
 
 
 def _resolve_session_linux_user(db: Database, session: SessionRow, vm: VMRow) -> str:
@@ -442,9 +443,13 @@ def ensure_pids_batch(
     *,
     db: Database,
     config: Config,
+    log: InitLog,
     announce: bool = True,
 ) -> list[SessionRow]:
-    """Auto-recover PID + boot ID for sessions missing either. Returns updated list."""
+    """Auto-recover PID + boot ID for sessions missing either. Returns updated list.
+
+    A VM or session it carries on past is warned about and written to ``log``.
+    """
     need_repair = [s for s in sessions if _needs_repair(s)]
     if not need_repair:
         return sessions
@@ -464,12 +469,13 @@ def ensure_pids_batch(
                 from agentworks.vms.manager import require_vm_ssh_boundary
 
                 require_vm_ssh_boundary(db, config, vm)
-                vm_cache[ws.vm_name] = _identity_access(vm, config, None, logger=None)
+                vm_cache[ws.vm_name] = _identity_access(vm, config, None, logger=log)
             except UserAbort:
                 raise
             except Exception as exc:
                 if announce:
                     output.warn(f"Cannot reach VM '{ws.vm_name}': {exc}")
+                log.exception(exc)
                 continue
         by_vm.setdefault(ws.vm_name, []).append(s)
 
@@ -485,11 +491,13 @@ def ensure_pids_batch(
             except (ConnectivityError, StateError) as exc:
                 if announce:
                     output.warn(str(exc))
+                log.exception(exc)
             except UserAbort:
                 raise
             except Exception as exc:
                 if announce:
                     output.warn(f"Failed to repair session '{session.name}': {exc}")
+                log.exception(exc)
 
     # Return original list with repaired sessions refreshed from DB
     if not repaired_names:
