@@ -479,8 +479,10 @@ by the standard integration tester and selected testing on their workstations. T
 main `7a1baa4f0b4ab3dd21050a0f67032daff46adfa1`, including applied environment records in PR #1100.
 Shared core now reads applied declarations and feature emissions through one scope view for secret
 collection, precedence and launch composition. Secret names are recorded instead of resolved values.
-Changes to those names require scope application; value rotation under the same name is resolved at
-the next launch. Secret files retain their existing application lifecycle.
+For scopes with applied records, changes to those names require scope application; value rotation
+under the same name is resolved at the next launch. A legacy scope without a record still uses
+current declarations until 0.24.0 under ADR 0030. Secret files retain their existing application
+lifecycle.
 
 Provider consumer fixtures use the current composition and secret-target interfaces while retaining
 their exact-value, once-only encoding, selected-identity and reapplication assertions. Provider

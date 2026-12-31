@@ -167,9 +167,11 @@ The current integration baseline is main `7a1baa4f0b4ab3dd21050a0f67032daff46adf
 [applied environment records #1100](https://github.com/WayfarerLabs/agentworks/pull/1100).
 Operations compose from each scope's applied environment and its feature setup records through the
 shared `EnvScopes` reader. The scope's existing create, reinit, repair or session-launch operation
-applies its declarations. Changing a referenced secret name waits for that application; rotating the
-value under the same name reaches the next launch without reapplying environment declarations.
-Declared secret files still change only when their declaring scope is reapplied.
+applies its declarations. For scopes with applied records, changing a referenced secret name waits
+for that application; rotating the value under the same name reaches the next launch without
+reapplying environment declarations. A legacy scope without a record still uses current declarations
+until 0.24.0, as described in ADR 0030. Declared secret files still change only when their declaring
+scope is reapplied.
 
 Environment records retain secret names and declaring or emitting ownership, never resolved secret
 values, their digests or the source that supplied them. Core uses the same scope view to collect
