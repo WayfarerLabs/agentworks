@@ -70,7 +70,7 @@ def test_aws_seated_by_plugin() -> None:
     assert "aws" in SYSTEM_PLUGINS
     assert "aws-ec2" in VM_PLATFORM_REGISTRY
     plugin = SYSTEM_PLUGINS["aws"]
-    assert set(plugin.capabilities) == {"vm-platform"}
+    assert set(plugin.capabilities) == {"vm-platform", "secret-backend"}
     # No bundled manifest: EC2 talks to AWS in-process, so it ships no
     # install-command (unlike the azure plugin's az-cli).
     assert plugin.manifests is None
