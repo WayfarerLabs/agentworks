@@ -17,7 +17,9 @@ from agentworks.native_locks import (
     vm_entity,
 )
 from agentworks.native_locks import _sets as sets_module
+from agentworks.native_locks._files import entity_lock_path
 from agentworks.native_locks._os import try_lock as os_try_lock
+from agentworks.native_locks._os import unlock
 
 from ._lock_support import VM, account, holder_process, request_for, session, workspace
 
@@ -114,6 +116,20 @@ def test_workspace_delete_and_agent_delete_on_a_shared_session_refuse_each_other
         error = _refusal(database, workspace_delete)
     assert error is not None
     assert (error.entity_kind, error.entity_name, error.mode) == ("workspace", "w", LockMode.EXCLUSIVE)
+
+
+def test_a_lock_file_locked_before_its_first_byte_reads_as_busy(database: Path) -> None:
+    """The holder locks byte 0 of a file that is still empty, so on Windows this process's first write is refused."""
+    path = entity_lock_path(database.resolve(), vm_entity(VM))
+    path.parent.mkdir()
+    with path.open("a+b") as held:
+        assert os_try_lock(held.fileno(), LockMode.EXCLUSIVE)
+        try:
+            error = _refusal(database, LockRequest(exclusive=(vm_entity(VM),)))
+        finally:
+            unlock(held.fileno())
+    assert error is not None
+    assert (error.entity_kind, error.entity_name) == ("vm", VM)
 
 
 def test_two_contending_acquisitions_never_both_fail(database: Path, monkeypatch: pytest.MonkeyPatch) -> None:
