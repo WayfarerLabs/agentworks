@@ -170,18 +170,23 @@ rendering and diagnostic logs can sanitize them after an operation releases its 
 consumer and diagnostic lifetimes remain outside the backend, whose result, strict text policy,
 fallback and selection behavior are unchanged.
 
-The current integration baseline is main `81a19a7b6738dcec8b3679dfc4c10741c7c6a2d1`, including
-[feature-emitted secret references #1099](https://github.com/WayfarerLabs/agentworks/pull/1099) and
-[Azure CLI installation #1112](https://github.com/WayfarerLabs/agentworks/pull/1112). A VM, user or
-session facet may emit a secret name its config references outside its private env and files; a
-workspace facet may name none. Core records the name for persistent facets and resolves winning
-emitted references in each command's ordinary secret batch. A session emission serves only that
-launch. A stored name that no configuration declares retains its emitting owner for repair
-reporting. These environment deliveries use the backend's existing result and encoding path;
-declared files retain their reapplication semantics. Shared core owns emission validation,
-precedence, command redaction and file lifecycle. The Azure feature's guest CLI installation and
-sign-in remain separate from the workstation credentials used by secret backends. Provider code,
-credential selection, dependencies, text policy, fallback and selection evidence are unchanged.
+The current integration baseline is main `7a1baa4f0b4ab3dd21050a0f67032daff46adfa1`, including
+[applied environment records #1100](https://github.com/WayfarerLabs/agentworks/pull/1100).
+Operations compose from each scope's applied environment and its feature setup records through the
+shared `EnvScopes` reader. The scope's existing create, reinit, repair or session-launch operation
+applies its declarations. Changing a referenced secret name waits for that application; rotating the
+value under the same name reaches the next launch without reapplying environment declarations.
+Declared secret files still change only when their declaring scope is reapplied.
+
+Environment records retain secret names and declaring or emitting ownership, never resolved secret
+values, their digests or the source that supplied them. Core uses the same scope view to collect
+needed secrets, choose winners and compose the launch. Feature emissions retain their existing
+private-input and workspace restrictions. An unreadable record refuses a launch that needs it;
+pending declarations and stale running sessions remain distinct. Shared core owns record validation,
+precedence, rechecks, diagnostic redaction and file lifecycle under ADR 0030. The Azure feature's
+guest CLI sign-in remains separate from workstation credentials used by secret backends. This
+alignment does not change provider code, credential selection, dependencies, text policy, fallback
+or selection evidence.
 
 ## Native refusal classification after PR 1080
 
