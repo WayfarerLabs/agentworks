@@ -393,3 +393,26 @@ separate. No SDD closeout lock is added.
 The existing consumer fixture now passes an explicit empty `EmittedEnv` to `SecretTarget`, whose
 shared signature requires that choice. This fixture activates no features; its value, encoding,
 file, selection and fallback assertions are retained.
+
+## Applied environment records alignment, 2026-12-31
+
+The operator explicitly directed integrating the latest main into each remaining backend, followed
+by the standard integration tester and selected testing on their workstations. The branch merges
+main `7a1baa4f0b4ab3dd21050a0f67032daff46adfa1`, including applied environment records in PR #1100.
+Shared core now reads applied declarations and feature emissions through one scope view for secret
+collection, precedence and launch composition. Secret names are recorded instead of resolved values.
+Changes to those names require scope application; value rotation under the same name is resolved at
+the next launch. Secret files retain their existing application lifecycle.
+
+Provider consumer fixtures use the current composition and secret-target interfaces while retaining
+their exact-value, once-only encoding, selected-identity and reapplication assertions. Provider
+implementation, credential behavior, dependencies and accepted requirements remain unchanged. The
+HLA records the new shared consumer boundary. Prior completed plan history and Azure's closed
+records are preserved, and no SDD closeout lock is added.
+
+The PR returned to Draft before its head changed. This is explicitly authorized upstream alignment;
+it does not reopen a spent published feedback allowance. Exact-state private review and required
+checks precede the renewed handoff. Earlier installed and native reports retain their tested heads
+and coverage qualifications. Returning the complete green head to Ready requests a fresh standard
+independent disposition, after which the operator plans selected workstation testing. Existing
+validation questions and working/completion confirmation remain separate.
