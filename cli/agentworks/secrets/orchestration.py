@@ -38,7 +38,8 @@ The orchestrator is generic: it doesn't know about VMs, workspaces, or
 agents. It just walks env dicts.
 
 Plaintext interpolation leaves secret-reference names unchanged, so the secret
-union depends only on the winning entries' secret arms.
+union depends only on the winning entries' secret arms, and on the secrets a
+target says features handed on.
 
 **Non-interactive errors:** ``resolve_for_command`` raises
 ``SecretUnavailableError`` if the active sources cannot satisfy a
@@ -64,7 +65,7 @@ if TYPE_CHECKING:
     from agentworks.config import Config
     from agentworks.env.entry import EnvEntry
     from agentworks.resources.registry import Registry
-    from agentworks.secrets.base import SecretDecl
+    from agentworks.secrets.base import HandedOnSecretDecl, SecretDecl
 
 
 @dataclass(frozen=True)
@@ -76,10 +77,17 @@ class SecretTarget:
     Admin and agent are mutually exclusive (the merge layer raises
     ``ValueError`` if both are set).
 
-    Targets do not carry DB rows. Callers resolve templates first and
+    Targets do not carry DB rows. Callers read each scope's env first (a
+    launch through :func:`agentworks.env.applied.applied_scopes`) and
     construct targets from the resulting env dicts, which keeps the
-    orchestrator decoupled from DB / template-resolution code and makes
+    orchestrator decoupled from DB and template-resolution code and makes
     unit tests trivially construct fake targets.
+
+    ``handed_on`` holds the further secrets the site needs, which entries
+    its owners' features emitted name
+    (:meth:`agentworks.env.applied.EnvScopes.target`). They are no
+    declaration, so declaration hashes and placeholder validation, which read
+    the scopes alone, never see them.
 
     Equality: ``label`` is excluded. Two targets with the same env
     dicts but different labels compare equal. Hashing is not supported:
@@ -93,6 +101,7 @@ class SecretTarget:
     admin: dict[str, EnvEntry] | None = None
     agent: dict[str, EnvEntry] | None = None
     session: dict[str, EnvEntry] | None = None
+    handed_on: tuple[HandedOnSecretDecl, ...] = ()
     label: str | None = field(default=None, compare=False)
     """Optional human-readable label for diagnostics. Not part of
     equality, hashing, or identity."""
@@ -104,21 +113,24 @@ class SecretTarget:
         the corresponding invocation context. Its managed identity keys cannot
         contribute authored plaintext or secret references.
         """
-        from agentworks.env.identity import SESSION_IDENTITY_KEYS, WORKSPACE_IDENTITY_KEYS
+        from agentworks.env.identity import managed_identity_keys
 
-        identity_keys = set[str]()
-        if self.workspace is not None:
-            identity_keys.update(WORKSPACE_IDENTITY_KEYS)
-        if self.session is not None:
-            identity_keys.update(SESSION_IDENTITY_KEYS)
         return effective_env(
             vm=self.vm,
             workspace=self.workspace,
             admin=self.admin,
             agent=self.agent,
             session=self.session,
-            identity_keys=identity_keys,
+            identity_keys=managed_identity_keys(workspace=self.workspace is not None, session=self.session is not None),
         )
+
+    def authored_secrets(self) -> dict[str, str]:
+        """The secret each authored winner references, by env var name.
+
+        An emitted entry that shadows an authored winner does not remove its
+        secret: that emission may be gone by the time env is composed.
+        """
+        return {key: entry.secret for key, entry in self.effective_env().items() if entry.secret is not None}
 
     def validate_context(self, values: Mapping[str, str]) -> None:
         """Check authored winning plaintext before the operation resolves secrets."""
@@ -145,17 +157,17 @@ def require_targets_resolved(
     composes its environments under it builds its targets again under the
     set, from the rows the composition reads, and calls this before its
     first change.
-    A template or overlay rebound in between may reference a secret no prompt
-    asked for, which composing would otherwise meet only after the change
-    began. A rebinding that needs no new secret passes. It reads only
-    ``values`` and never prompts.
+    A template or overlay rebound in between, or a feature setup record
+    rewritten, may reference a secret no prompt asked for, which composing
+    would otherwise meet only after the change began. A rebinding that needs
+    no new secret passes. It reads only ``values`` and never prompts.
     """
     for target in targets:
-        for entry in target.effective_env().values():
-            if entry.secret is not None and entry.secret not in values:
-                raise StateConflictError(
-                    message, entity_kind=entity_kind, entity_name=entity_name, hint="Run the command again."
-                )
+        needed = (*target.authored_secrets().values(), *(decl.name for decl in target.handed_on))
+        if any(name not in values for name in needed):
+            raise StateConflictError(
+                message, entity_kind=entity_kind, entity_name=entity_name, hint="Run the command again."
+            )
 
 
 def compute_needed_secrets(
@@ -170,7 +182,8 @@ def compute_needed_secrets(
     (preserving the scope precedence ladder
     ``session > (agent | admin) > workspace > vm``), collects the declared
     secrets those merged env dicts reference, and unions the results
-    across all targets.
+    across all targets. What each target's features handed on follows its
+    authored ones.
 
     The result preserves first-encounter order across targets, for
     deterministic prompting order. Referenced names are
@@ -181,6 +194,10 @@ def compute_needed_secrets(
     publisher/finalize bug, or a hand-built registry that skipped it)
     and raises loudly: silently dropping the name would surface later
     as a mysterious "secret didn't resolve" far from the cause.
+    ``allow_transient_auto_declare`` accepts such a name instead. One that a
+    feature handed on is always accepted: it comes from a stored record, and
+    the configuration that declared the secret may since have dropped it. Its
+    declaration then says which owner's feature handed the name on.
     """
     from agentworks.resources.access import secret_decls
 
@@ -188,16 +205,12 @@ def compute_needed_secrets(
     seen: set[str] = set()
     out: list[SecretDecl] = []
     for target in targets:
-        merged = target.effective_env()
-        for key, entry in merged.items():
-            name = entry.secret
-            if name is None or name in seen:
+        for key, name in target.authored_secrets().items():
+            if name in seen:
                 continue
             decl = decls.get(name)
             if decl is None:
-                if allow_transient_auto_declare:
-                    decl = _transient_auto_declared_secret(name)
-                else:
+                if not allow_transient_auto_declare:
                     # StateError, not ConfigError: the message is right that
                     # this is never an operator's config mistake (referenced
                     # secrets auto-declare at finalize), so it must not wear
@@ -208,8 +221,13 @@ def compute_needed_secrets(
                         f"Referenced secrets auto-declare at finalize, so this "
                         f"is a registry-construction bug, not an operator error.",
                     )
+                decl = _transient_auto_declared_secret(name)
             seen.add(name)
             out.append(decl)
+        for handed_on in target.handed_on:
+            if handed_on.name not in seen:
+                seen.add(handed_on.name)
+                out.append(decls.get(handed_on.name) or handed_on)
     return out
 
 

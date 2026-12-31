@@ -82,8 +82,8 @@ ssh_private_key = "~/.ssh/id_ed25519"        # required: used for SSH connection
 # never written through one.
 #vm_workspaces = "/opt/agentworks/workspaces"  # workspace directory on VMs
 #vscode_workspaces = "~/aw-vscode-workspaces"   # .code-workspace file directory
-# VM backups include stored instance specs, which can contain plaintext
-# environment values. Keep this root on trusted storage and protect copied
+# VM backups include stored instance specs and recorded env, which can contain
+# plaintext environment values. Keep this root on trusted storage and protect copied
 # archives equivalently.
 #backups = "~/.config/agentworks/backups"       # backup directory (vm backups)
 
@@ -110,9 +110,9 @@ ssh_private_key = "~/.ssh/id_ed25519"        # required: used for SSH connection
 # `antigravity` (the Antigravity CLI harness integration and user installer), `proxmox`
 # (the Proxmox VE VM platform), `azure` (the Azure VM platform, the Azure
 # DevOps git-credential provider, the Azure Key Vault secret backend, the
-# `azure` feature that signs the Azure CLI in for a user with a client secret
-# or a client certificate, and the `az-cli`
-# install-command), `aws`
+# `azure` feature that installs the Azure CLI on a VM, keeps it current and
+# signs it in for a user with a client secret or a client certificate, and the
+# `az-cli` install-command for a VM that wants the CLI without the feature), `aws`
 # (the EC2 VM platform), and `gcp`
 # (the Google Compute Engine VM platform and optional guest `gcloud-cli` apt
 # package). Core still owns runners and executors, plus snap, mise, npm, and
@@ -166,8 +166,10 @@ ssh_private_key = "~/.ssh/id_ed25519"        # required: used for SSH connection
 # can use context references such as `${agw:user_home_dir}/.config/tool`.
 # Secret names and contents remain literal. Any env value can also be
 # `{ secret: <name> }`, referencing a
-# declared secret. The chain's configured sources produce the value at command
-# time; agentworks never persists an env secret's value to disk. A VM, admin
+# declared secret. An env edit takes effect when its VM, workspace, agent or
+# session is next applied; `agw env show` lists what is waiting and the command
+# that applies it. The chain's configured sources produce a secret's value at
+# command time; agentworks never persists an env secret's value to disk. A VM, admin
 # or agent `files` entry can hold a secret too, which is the declared choice to
 # keep that value at rest on the VM for the life of its scope. So can a feature's
 # config field documented to keep one, for as long as the feature is active (see

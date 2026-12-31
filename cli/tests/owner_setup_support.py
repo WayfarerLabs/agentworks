@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING
 
+from agentworks.env.applied import EnvScopes, ScopeTable
 from agentworks.owner_setup.lifecycle import OwnerSetupPlan
 
 if TYPE_CHECKING:
@@ -11,9 +12,10 @@ if TYPE_CHECKING:
 
 
 def harness_plan(inputs: SetupInputs) -> OwnerSetupPlan:
-    """A plan that runs only these harness inputs, for a test that built them directly."""
+    """A plan that runs only these harness inputs, for a test that built them directly over a VM without ``env``."""
     assert inputs.component != "session"
-    return OwnerSetupPlan(inputs.kind, inputs.name, inputs.component, None, inputs)
+    scopes = None if inputs.kind == "vm" else EnvScopes(vm=ScopeTable({}))
+    return OwnerSetupPlan(inputs.kind, inputs.name, inputs.component, None, inputs, scopes)
 
 
 def harness_inputs(plan: OwnerSetupPlan | None) -> SetupInputs:

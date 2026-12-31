@@ -11,7 +11,7 @@ from agentworks.artifacts.state import capture_owner, write_capture
 from agentworks.env.entry import EnvEntry
 from agentworks.harness_setup.model import NativeSetupState
 from agentworks.harness_setup.state import read_native_setup, write_native_setup
-from agentworks.secrets.orchestration import SecretTarget
+from agentworks.secrets import SecretTarget
 from tests.artifacts.test_routing import graph
 
 

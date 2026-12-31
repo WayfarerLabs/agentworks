@@ -28,7 +28,7 @@ from agentworks.harness_setup.model import NativeClaim, NativeSetupState, SetupR
 from agentworks.harness_setup.state import write_native_setup
 from agentworks.origin import Origin
 from agentworks.schema import CapabilityConfig
-from agentworks.secrets.orchestration import SecretTarget
+from agentworks.secrets import SecretTarget
 from agentworks.vms.template import VMTemplate
 from tests.artifacts._fixtures import received
 from tests.artifacts.test_native_delivery import context

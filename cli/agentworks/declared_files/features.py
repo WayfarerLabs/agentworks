@@ -15,8 +15,8 @@ from agentworks.errors import AgentworksError, ConfigError
 if TYPE_CHECKING:
     from collections.abc import Mapping
 
+    from agentworks.applied_set import ProvisionedScope
     from agentworks.declared_files.entry import FileEntry
-    from agentworks.declared_files.record import FilesComponent
     from agentworks.resources.registry import Registry
     from agentworks.schema import CapabilityConfig
 
@@ -40,7 +40,7 @@ class EffectiveFile:
 
 
 def scope_files_table(
-    registry: Registry, component: FilesComponent, owner_name: str, declaration: DeclaresFiles
+    registry: Registry, component: ProvisionedScope, owner_name: str, declaration: DeclaresFiles
 ) -> dict[str, EffectiveFile]:
     """``component``'s effective files by key: the authored ones, then its features' at keys no author declared.
 
@@ -57,7 +57,7 @@ def scope_files_table(
 
 
 def unavailable_features(
-    registry: Registry, component: FilesComponent, owner_name: str, declaration: DeclaresFiles
+    registry: Registry, component: ProvisionedScope, owner_name: str, declaration: DeclaresFiles
 ) -> tuple[str, ...]:
     """The features :func:`scope_files_table` refuses the declaration for, in declaration order."""
     table = _authored(declaration)
@@ -74,7 +74,7 @@ def _authored(declaration: DeclaresFiles) -> dict[str, EffectiveFile]:
     return {key: EffectiveFile(entry) for key, entry in declaration.files.items()}
 
 
-def _file_keeping_activations(component: FilesComponent, declaration: DeclaresFiles) -> dict[str, CapabilityConfig]:
+def _file_keeping_activations(component: ProvisionedScope, declaration: DeclaresFiles) -> dict[str, CapabilityConfig]:
     """The activations whose feature may keep files at ``component``'s scope."""
     if component == "workspace":
         return {}
@@ -84,7 +84,7 @@ def _file_keeping_activations(component: FilesComponent, declaration: DeclaresFi
 def _join(
     table: dict[str, EffectiveFile],
     registry: Registry,
-    component: FilesComponent,
+    component: ProvisionedScope,
     owner_name: str,
     name: str,
     config: CapabilityConfig,

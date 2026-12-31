@@ -14,7 +14,7 @@ from agentworks.native_locks import NativeLockBusyError, probe_locks
 from agentworks.orchestration.batch import dispatch
 from agentworks.orchestration.progress import preparing
 from agentworks.owner_setup.outcomes import sanitize_setup_diagnostic, sanitize_setup_error
-from agentworks.recheck import agent_fields, require_unchanged, require_vm_unchanged
+from agentworks.recheck import OwnerLayers, agent_fields, require_unchanged, require_vm_unchanged
 from agentworks.secrets.policy import TtyInteractionPolicy
 
 from ._reinit import accept_candidate, prepare_candidate, prepare_setup
@@ -65,7 +65,6 @@ def _prepare(
     from agentworks.git_credentials import announce_git_credentials
     from agentworks.instance_specs import render_overlay_outcome
     from agentworks.orchestration.readiness import preflight_all
-    from agentworks.orchestration.secrets import secret_declarations
     from agentworks.ssh_config import sync_ssh_config
     from agentworks.vms import manager as vms
 
@@ -100,10 +99,10 @@ def _prepare(
             except NativeLockBusyError as error:
                 blocked[candidate.agent.name] = str(error)
         # Only this accepted agent declaration changes. Preserve the original
-        # ancestor layers rather than adopting unrelated concurrent intent.
-        layers = setup.layers
-        if layers is not None:
-            layers = (*layers[:2], candidate.declaration)
+        # ancestor layers and applied env rather than adopting unrelated
+        # concurrent intent.
+        assert setup.layers.agent is not None
+        layers = setup.layers._replace(agent=OwnerLayers(*candidate.declaration, setup.layers.agent.env))
         setup = replace(setup, candidate=candidate, layers=layers)
         setups[index] = setup
         planning[index] = snapshot(setup, {}, blocked=blocked.get(candidate.agent.name))
@@ -116,7 +115,7 @@ def _prepare(
     }
     for setup in setups:
         if setup.candidate.agent.name not in blocked:
-            resolver.register(secret_declarations(setup.secret_names, setup.candidate.registry))
+            resolver.register(setup.secrets)
     contexts = {}
     for index, setup in enumerate(setups):
         candidate = setup.candidate

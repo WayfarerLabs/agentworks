@@ -25,10 +25,11 @@ from agentworks.capabilities.harness_integration import HarnessStart, ShellInteg
 from agentworks.db import Database, SessionStatus
 from agentworks.errors import StateError
 from agentworks.harness_setup.state import read_native_setup
+from agentworks.secrets import SecretTarget
 from agentworks.secrets.policy import TtyInteractionPolicy
 from agentworks.sessions import manager
 from agentworks.sessions.templates import ResolvedSessionTemplate
-from tests.conftest import stub_build_registry
+from tests.conftest import stub_build_registry, stub_session_template
 from tests.native_setup_fixtures import LocalFixtureAccount
 from tests.sessions.test_create_start_restart_orchestrated import _restart_fixture, _route_guests
 
@@ -74,7 +75,7 @@ def lifecycle(tmp_path, monkeypatch):
         harness_integration_config={},
         features={},
     )
-    monkeypatch.setattr(manager, "_resolve_template", lambda *a, **k: template)
+    stub_session_template(monkeypatch, template)
     config = SimpleNamespace(
         source_path=tmp_path / "config.toml",
         session=SimpleNamespace(history_limit=1),
@@ -379,7 +380,7 @@ def test_unknown_runtime_preserves_artifact_ownership(lifecycle, monkeypatch):
 
 def test_session_env_is_prepared_before_harness_start(lifecycle, monkeypatch):
     expected = {"PROJECT_CONTEXT": "ready"}
-    monkeypatch.setattr(manager, "_resolve_session_env", lambda *a, **k: dict(expected))
+    monkeypatch.setattr(manager, "_compose_session_env", lambda *a, **k: dict(expected))
     original = ShellIntegration.start
     observed = []
 
@@ -526,7 +527,7 @@ def test_partial_publication_retains_old_run_and_retry_cleans_staged_files(lifec
 def test_shell_launch_receives_discovery_env_after_complete_publication(lifecycle, monkeypatch):
     from agentworks.sessions import tmux
 
-    monkeypatch.setattr(manager, "_resolve_session_env", lambda *a, **k: {"BASE_CONTEXT": "ready"})
+    monkeypatch.setattr(manager, "_compose_session_env", lambda *a, **k: {"BASE_CONTEXT": "ready"})
     original = tmux.create_session
     observed = []
 
@@ -751,7 +752,6 @@ def test_unknown_passthrough_restart_records_missing_delivery_and_retires_old_fi
     from agentworks.harness_setup.model import NativeSetupState, SetupRecord
     from agentworks.harness_setup.state import write_native_setup
     from agentworks.schema import CapabilityConfig
-    from agentworks.secrets.orchestration import SecretTarget
     from agentworks.vms.templates import ResolvedVMTemplate
     from tests.conftest import _StubRegistry
 
@@ -845,7 +845,7 @@ def test_unknown_passthrough_restart_records_missing_delivery_and_retires_old_fi
 def test_direct_session_spec_persists_recaptures_and_clears_inherited_entries(lifecycle, monkeypatch):
     from agentworks.artifacts.state import read_captures
     from agentworks.schema import CapabilityBlock
-    from agentworks.sessions.manager._env import _resolve_template
+    from agentworks.sessions.manager._env import _resolve_layered_template
     from agentworks.sessions.template import SessionTemplate
     from agentworks.sessions.templates import resolve_from_dict_with_provenance
 
@@ -858,7 +858,7 @@ def test_direct_session_spec_persists_recaptures_and_clears_inherited_entries(li
         }
     )
     monkeypatch.setattr(lifecycle.config, "session_templates", {"claude": base}, raising=False)
-    monkeypatch.setattr(manager, "_resolve_template", _resolve_template)
+    monkeypatch.setattr(manager, "_resolve_layered_template", _resolve_layered_template)
     monkeypatch.setattr(
         "agentworks.sessions.templates.resolve_template_with_provenance",
         lambda registry, name=None, **kwargs: resolve_from_dict_with_provenance(

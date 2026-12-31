@@ -20,14 +20,13 @@ from agentworks.errors import ConfigError
 from agentworks.package_sources import PackageCapture
 from agentworks.path_predicates import conflicts
 from agentworks.sources import SourceRefError
-from agentworks.value_provenance import longest_prefix_value
+from agentworks.value_provenance import declaring_layer
 
 if TYPE_CHECKING:
     from collections.abc import Mapping
 
-    from agentworks.db import Database, WorkspaceRow
+    from agentworks.applied_set import ProvisionedScope
     from agentworks.declared_files.features import DeclaresFiles
-    from agentworks.declared_files.record import FilesComponent
     from agentworks.resources.inheritance import LayeredResolution
     from agentworks.resources.registry import Registry
     from agentworks.secrets.resolver import Resolver
@@ -46,7 +45,7 @@ class CapturedSource:
 type CapturedSources = Mapping[str, CapturedSource]
 """Each captured source, by its source reference."""
 
-FILE_LABELS: dict[FilesComponent, str] = {
+FILE_LABELS: dict[ProvisionedScope, str] = {
     "vm": "VM file",
     "admin": "admin file",
     "agent": "agent file",
@@ -74,7 +73,7 @@ class PlannedFile:
 class FilesPlan:
     """A component's declared files, by key, as the files step will apply them."""
 
-    component: FilesComponent
+    component: ProvisionedScope
     files: Mapping[str, PlannedFile]
 
     @property
@@ -149,7 +148,7 @@ class PreparedFiles:
 
 
 def files_plan(
-    registry: Registry, component: FilesComponent, owner_name: str, resolution: LayeredResolution[DeclaresFiles]
+    registry: Registry, component: ProvisionedScope, owner_name: str, resolution: LayeredResolution[DeclaresFiles]
 ) -> FilesPlan:
     """Plan ``component``'s effective files (:func:`scope_files_table`) from its resolved template and provenance.
 
@@ -164,7 +163,9 @@ def files_plan(
     files = {
         key: PlannedFile(
             declared_mode(component, file.entry),
-            _declarer(resolution, key) if file.feature is None else ("feature", file.feature),
+            declaring_layer(resolution.provenance, ("files", key))
+            if file.feature is None
+            else ("feature", file.feature),
             file.entry.root,
         )
         for key, file in scope_files_table(registry, component, owner_name, resolution.value).items()
@@ -180,23 +181,6 @@ def files_plan(
                 hint=_nesting_hint(files[key], files[beneath]),
             )
     return FilesPlan(component, files)
-
-
-def workspace_files_plan(db: Database, registry: Registry, workspace: WorkspaceRow) -> FilesPlan:
-    """A persisted workspace's plan, by strict selection: its selected template with its stored overlay.
-
-    A binding that does not resolve, as when its template is gone, raises
-    rather than falling back to the overlay alone, which would leave the
-    template's files undeclared and so removed.
-    """
-    from agentworks.workspaces.templates import resolve_strict_template_with_provenance
-
-    return files_plan(
-        registry,
-        "workspace",
-        workspace.name,
-        resolve_strict_template_with_provenance(db, registry, workspace.name, workspace.template),
-    )
 
 
 def prepare_files(plan: FilesPlan) -> PreparedFiles:
@@ -238,13 +222,6 @@ def _declaring(plans: tuple[FilesPlan, ...], source: str) -> str:
         if isinstance(planned.content, SourceFileEntry) and planned.content.source == source
     )
     return f"{FILE_LABELS[plans[0].component]} {', '.join(repr(key) for key in keys)}"
-
-
-def _declarer(resolution: LayeredResolution[DeclaresFiles], key: str) -> tuple[str, str]:
-    sources = longest_prefix_value(resolution.provenance, ("files", key))
-    if not sources:
-        raise AssertionError("a resolved template records the provenance of each of its fields")
-    return sources[-1].resource_kind, sources[-1].name
 
 
 def _nesting_hint(*nesting: PlannedFile) -> str:

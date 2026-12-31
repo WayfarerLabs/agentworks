@@ -28,12 +28,11 @@ from agentworks.capabilities.feature.setup import (
 from agentworks.errors import AgentworksError, ConfigError, StateError
 from agentworks.feature_setup.emission import accepted_emission
 from agentworks.feature_setup.inputs import applied_config
-from agentworks.feature_setup.model import EMITTED_SCOPE, FeatureRecord, FeatureSetupState
+from agentworks.feature_setup.model import FeatureRecord, FeatureSetupState
 from agentworks.feature_setup.private_files import private_files_on_vm
 from agentworks.feature_setup.state import read_feature_setup, write_feature_setup
 from agentworks.owner_setup.outcomes import (
     RECOVERABLE_SETUP_ERRORS,
-    Redactor,
     SetupFailure,
     SetupInfrastructureFailure,
     collect_setup_failure,
@@ -46,10 +45,11 @@ if TYPE_CHECKING:
     from pydantic import BaseModel
 
     from agentworks.db import Database
+    from agentworks.env.entry import EmittedValue
     from agentworks.env.identity import ResourceContext
-    from agentworks.env.merge import EmittedEnv
     from agentworks.execution.files import Files
     from agentworks.feature_setup.inputs import FeatureInputs
+    from agentworks.feature_setup.model import EmittedByComponent
     from agentworks.native_locks import LockRequest, NativeLockSet
     from agentworks.resources.registry import Registry
 
@@ -77,7 +77,7 @@ def run_feature_setup(
     admin_files: Files,
     values: Mapping[str, str],
     context: ResourceContext,
-    ancestors: EmittedEnv,
+    ancestors: EmittedByComponent,
     operation: str,
     failures: list[SetupFailure],
     buffered: bool = False,
@@ -194,16 +194,17 @@ def run_feature_setup(
     def environment(earlier: tuple[str, ...]) -> dict[str, str]:
         """The scope env for an entry that runs after ``earlier``, the desired features declared before it."""
         own = {key: value for item in earlier for key, value in mine[item].emitted_env.items()}
-        return inputs.environment(values, context, ancestors.with_scope(EMITTED_SCOPE[inputs.component], own))
+        return inputs.environment(values, context, {**ancestors, inputs.component: own})
 
     try:
         for position, (name, feature) in enumerate(bound.items()):
             previous = prior.get(name)
             attempted = applied_config(feature.config)
-            # Until this attempt completes, an existing record keeps the config and the emission it
-            # holds. A failed init undoes what it added, so they still describe what is on the VM. An
-            # init that succeeded and then returned an emission core refuses is recorded the same way,
-            # although its own effect may be on the VM: the next successful run replaces both.
+            # Until this attempt completes, an existing record keeps the config it holds, and its emission
+            # less any secret name the activation has dropped. A failed init undoes what it added, so they
+            # still describe what is on the VM. An init that succeeded and then returned an emission core
+            # refuses is recorded the same way, although its own effect may be on the VM: the next
+            # successful run replaces both.
             # An emission that a changed scope file may have outdated is already withdrawn from the
             # record (``owner_setup.lifecycle.withdraw_outdated_emissions``).
             settle(
@@ -212,7 +213,7 @@ def run_feature_setup(
                     component=inputs.component,
                     feature=name,
                     config=attempted if previous is None else previous.config,
-                    emitted_env={} if previous is None else previous.emitted_env,
+                    emitted_env={} if previous is None else _kept_env(previous, feature),
                     emitted_hints={} if previous is None else previous.emitted_hints,
                 ),
             )
@@ -227,7 +228,12 @@ def run_feature_setup(
             try:
                 with private_files_on_vm(feature, call, admin_files=admin_files) as paths:
                     emission = _run_init(feature, replace(call, private_files=paths))
-                emitted = accepted_emission(emission, Redactor(call.secrets.values()))
+                emitted = accepted_emission(
+                    emission,
+                    call.secrets.values(),
+                    # Nothing runs a workspace facet again, so a secret it named could never be replaced.
+                    nameable=() if facet == "workspace" else feature.shareable_secret_names(),
+                )
             except SetupInfrastructureFailure as error:
                 raise error.original from None
             except RECOVERABLE_SETUP_ERRORS as error:
@@ -313,6 +319,19 @@ def run_feature_setup(
         else:
             settle(name, None)
     return state
+
+
+def _kept_env(previous: FeatureRecord, feature: Feature) -> dict[str, EmittedValue]:
+    """The recorded env a feature keeps until an attempt completes.
+
+    A secret name stays only while the activation may still emit it. The
+    operation resolved those, and a name the operator has dropped would
+    otherwise be needed by everything that composes this owner's env.
+    """
+    names = feature.shareable_secret_names()
+    return {
+        key: value for key, value in previous.emitted_env.items() if isinstance(value, str) or value.secret in names
+    }
 
 
 def _run_init(feature: Feature, call: FeatureInvocation) -> object:

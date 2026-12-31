@@ -25,6 +25,7 @@ from agentworks.harness_setup.model import SetupRecord
 from agentworks.plugins.claude.harness_integration import ClaudeCodeIntegration
 from agentworks.plugins.codex.harness_integration import CodexIntegration
 from agentworks.plugins.grok.harness_integration import GrokBuildIntegration
+from agentworks.secrets import SecretTarget
 from tests.artifacts._fixtures import group, received
 from tests.artifacts.test_native_delivery import artifact, context, owned
 from tests.vm_access_support import Admin, RecordingVMAccess
@@ -40,7 +41,6 @@ def test_setup_conflict_cause_and_hint_survive_redacted_persistence_and_inspecti
     from agentworks.owner_setup.outcomes import Redactor
     from agentworks.plugins.claude.artifacts import outer_artifacts
     from agentworks.schema import CapabilityConfig
-    from agentworks.secrets.orchestration import SecretTarget
 
     cause, remedy, marker = (uuid4().hex for _ in range(3))
     secret = marker + suffix

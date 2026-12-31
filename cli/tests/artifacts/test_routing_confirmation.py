@@ -18,7 +18,7 @@ from agentworks.harness_setup.inputs import SetupInputs
 from agentworks.harness_setup.model import NativeSetupState, SetupRecord
 from agentworks.harness_setup.state import write_native_setup
 from agentworks.schema import CapabilityConfig
-from agentworks.secrets.orchestration import SecretTarget
+from agentworks.secrets import SecretTarget
 from tests.artifacts.test_routing import graph
 from tests.native_setup_fixtures import LocalFixtureAccount
 

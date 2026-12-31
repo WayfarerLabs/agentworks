@@ -10,6 +10,7 @@ import pytest
 from agentworks.artifacts.inspection import resolve_context
 from agentworks.db import SessionMode
 from agentworks.errors import NotFoundError, ValidationError
+from agentworks.secrets import SecretTarget
 from tests.artifacts._fixtures import group
 
 if TYPE_CHECKING:
@@ -231,7 +232,6 @@ def test_session_inspection_uses_runtime_diamond_order(db: Database, unhandled: 
     from agentworks.harness_setup.model import NativeSetupState, SetupRecord
     from agentworks.harness_setup.state import read_native_setup, write_native_setup
     from agentworks.schema import CapabilityConfig
-    from agentworks.secrets.orchestration import SecretTarget
     from tests.artifacts.test_routing import graph
 
     fixture = graph(db, active=("vm", "agent", "workspace"), counts={"vm": 3})
@@ -494,7 +494,6 @@ def test_session_inspection_reuses_recorded_route_independently_of_current_vm_ro
     from agentworks.harness_setup.state import read_native_setup, write_native_setup
     from agentworks.package_sources import PackageCapture
     from agentworks.schema import CapabilityConfig
-    from agentworks.secrets.orchestration import SecretTarget
     from tests.artifacts.test_routing import graph
 
     fixture = graph(db, active=("vm", "agent", "workspace"), counts={"agent": 0, "workspace": 0})
@@ -538,3 +537,46 @@ def test_session_inspection_reuses_recorded_route_independently_of_current_vm_ro
     )
     assert read_native_setup(db, "session", "review").records == (record,)
     assert read_captures(db, "vm", "vm") == captures
+
+
+@pytest.mark.parametrize("damage", ["newer", "malformed", "truncated"])
+@pytest.mark.parametrize(
+    ("kind", "affected"),
+    [("vm", {"vm", "agent", "workspace", "session"}), ("agent", {"agent", "session"}), ("session", {"session"})],
+)
+def test_an_unreadable_env_record_is_a_diagnostic_on_each_owner_that_composes_it(
+    db: Database, kind: str, affected: set[str], damage: str
+) -> None:
+    from agentworks.artifacts.inspection import inspect_artifacts
+    from agentworks.db import AppliedStateKey, SessionMode, VersionedPayload
+    from agentworks.origin import Origin
+    from agentworks.sessions.template import SessionTemplate
+    from tests.artifacts.test_routing import graph
+
+    fixture = graph(db, active=("vm", "agent", "workspace"))
+    template = SessionTemplate(name="review", harness_integration={"name": "shell"})
+    fixture.registry.add("session-template", "review", template, Origin.built_in(source="test"))
+    for owner in ("vm", "agent", "workspace"):
+        fixture.save(owner, routes={f"{owner}-0": "session"})
+    socket = "/run/agentworks/agent-tmux-sockets/worker/review.sock"
+    db.insert_session("review", "workspace", "review", SessionMode.AGENT, agent_name="agent", socket_path=socket)
+    name = "review" if kind == "session" else kind
+    before = inspect_artifacts(db, fixture.registry, session_name="review")
+    payload = VersionedPayload(99 if damage == "newer" else 1, {})
+    db.instance_state.replace_applied_slices(kind, name, "fixture", {AppliedStateKey.ENV: payload})  # type: ignore[arg-type]
+    if damage == "truncated":
+        with db.transaction():
+            db._conn.execute("UPDATE instance_records SET value_json = '{' WHERE record_key = 'env'")
+
+    result = inspect_artifacts(db, fixture.registry, session_name="review")
+
+    assert [owner.scope for owner in result.owners] == [owner.scope for owner in before.owners]
+    for shown, earlier in zip(result.owners, before.owners, strict=True):
+        assert bool(shown.diagnostics) is (shown.scope in affected)
+        [status], [earlier_status] = (
+            [item.status for item in view.integrations if item.name == "shell"] for view in (shown, earlier)
+        )
+        if shown.scope == "session":
+            continue  # never launched, so there is no recorded setup to compare
+        assert earlier_status == "current"
+        assert status == ("unavailable" if shown.scope in affected else "current")

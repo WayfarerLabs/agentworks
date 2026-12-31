@@ -2,13 +2,13 @@
 
 from __future__ import annotations
 
-import hashlib
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, cast
 
 from agentworks.artifacts.declarations import ArtifactsConfig
 from agentworks.capabilities.config import validate_capability_config
 from agentworks.capabilities.harness_integration import ensure_harness_integration_enabled, harness_integration_for
+from agentworks.env.record import env_reference
 from agentworks.owner_setup.scope_env import setup_environment, setup_environment_target
 from agentworks.schema import RefOwner
 
@@ -20,10 +20,11 @@ if TYPE_CHECKING:
     from agentworks.artifacts.state import CapturedArtifacts
     from agentworks.db.instance_state import InstanceKind
     from agentworks.env.identity import ResourceContext
-    from agentworks.env.merge import EmittedEnv
+    from agentworks.feature_setup.model import EmittedByComponent
     from agentworks.harness_setup.model import SetupComponent, SetupFacet
     from agentworks.resources.registry import Registry
     from agentworks.schema import CapabilityConfig
+    from agentworks.secrets.base import SecretDecl
     from agentworks.secrets.orchestration import SecretTarget
 
 _FACET: dict[SetupComponent, SetupFacet] = {
@@ -61,10 +62,15 @@ class SetupInputs:
 
         return setup_environment_target(self.target)
 
-    def secret_names(self, registry: Registry) -> tuple[str, ...]:
-        """Validate authored setup inputs and collect their source-free footprint."""
+    def secret_declarations(self, registry: Registry) -> tuple[SecretDecl, ...]:
+        """Validate authored setup inputs and collect their source-free footprint, which may repeat a secret.
+
+        An ancestor's applied ``env`` may name a secret the config no longer
+        declares, which still resolves by name.
+        """
         from agentworks.capabilities.activations import activation_references, validate_activations
         from agentworks.capabilities.harness_integration.kinds import HARNESS_INTEGRATION_ACTIVATIONS
+        from agentworks.orchestration.secrets import secret_declarations
         from agentworks.secrets.orchestration import compute_needed_secrets
 
         source = (self.kind, self.name)
@@ -78,25 +84,26 @@ class SetupInputs:
                 harness_integration_for(name).require_setup_implementation(
                     facet, owner_kind=self.kind, owner_name=self.name
                 )
-        names = [decl.name for decl in compute_needed_secrets([self.environment_target], registry)]
-        for reference in activation_references(
+        scope = compute_needed_secrets([self.environment_target], registry, allow_transient_auto_declare=True)
+        references = activation_references(
             self.activations, field=HARNESS_INTEGRATION_ACTIVATIONS, facet=self.facet, source=source, provenance={}
-        ):
-            if reference.kind == "secret":
-                names.append(reference.name)
-        return tuple(dict.fromkeys(names))
+        )
+        own = [reference.name for reference in references if reference.kind == "secret"]
+        return (*scope, *secret_declarations(own, registry))
 
-    def environment(self, values: Mapping[str, str], context: ResourceContext, emitted: EmittedEnv) -> dict[str, str]:
+    def environment(
+        self, values: Mapping[str, str], context: ResourceContext, emitted: EmittedByComponent
+    ) -> dict[str, str]:
         """Render setup's winners and supply its complete managed identity.
 
         ``emitted`` is what features emitted at these scopes. It joins the
-        rendered values only: ``target`` and every hash built from it stay
-        what the operator authored.
+        rendered values only: every hash is built from what the operator
+        authored.
         """
         return setup_environment(self.target, values, context, emitted)
 
     def declaration(self, name: str, config: CapabilityConfig) -> dict[str, JsonValue]:
-        """Capture config, reference names, and freshness hashes without storing env values."""
+        """Capture config and each env entry's reference, as the ``env`` record's comparison projects it."""
         model = validate_capability_config(
             kind="harness-integration",
             facet=self.facet,
@@ -116,10 +123,5 @@ class SetupInputs:
             ("session", self.target.session),
         ):
             if scope is not None:
-                env[scope_name] = {
-                    key: {"secret": entry.secret}
-                    if entry.secret is not None
-                    else {"sha256": hashlib.sha256((entry.value or "").encode()).hexdigest()}
-                    for key, entry in scope.items()
-                }
+                env[scope_name] = {key: env_reference(entry).data() for key, entry in scope.items()}
         return cast("dict[str, JsonValue]", {"config": captured, "env": env})

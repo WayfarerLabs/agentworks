@@ -33,7 +33,6 @@ from agentworks.capabilities.feature.setup import (
     WorkspaceFeatureInvocation,
 )
 from agentworks.env.identity import ResourceContext
-from agentworks.env.merge import EmittedEnv
 from agentworks.errors import ExternalError, UserAbort
 from agentworks.execution import cancellation
 from agentworks.execution.access import Admin, Agent
@@ -45,7 +44,7 @@ from agentworks.feature_setup.session import run_session_features
 from agentworks.feature_setup.state import read_feature_setup
 from agentworks.owner_setup.outcomes import Redactor, SetupFailure
 from agentworks.schema import CapabilityConfig
-from agentworks.secrets.orchestration import SecretTarget
+from agentworks.secrets import SecretTarget
 from tests.feature_fixtures import DoubleFeature, doubles, operations
 from tests.nested_locks_support import run_feature_setup_held
 from tests.vm_access_support import RecordingVMAccess, run_file_program_locally
@@ -178,7 +177,7 @@ class Run:
             admin_files=admin.files(),
             values=_VALUES,
             context=context,
-            ancestors=EmittedEnv(),
+            ancestors={},
             operation="fixture",
             failures=self.failures,
         )

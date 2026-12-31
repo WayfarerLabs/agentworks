@@ -50,6 +50,7 @@ if TYPE_CHECKING:
     from agentworks.config import Config
     from agentworks.db import AgentRow, Database, VMRow
     from agentworks.declared_files.prepare import PreparedFiles
+    from agentworks.env.applied import ScopeTable
     from agentworks.git_credentials import CredentialRequest
     from agentworks.instance_specs import InstanceOverlay
     from agentworks.native_locks import NativeLockSet
@@ -75,6 +76,7 @@ def realize_agent(
     setup_failures: list[SetupFailure],
     setup_plan: OwnerSetupPlan | None = None,
     declared_files: PreparedFiles,
+    env: ScopeTable,
     setup_values: Mapping[str, str],
     held: NativeLockSet,
 ) -> AgentRow:
@@ -91,7 +93,8 @@ def realize_agent(
     The agent's ``declared_files`` are applied first in its setup, with
     ``setup_values``, which hold every secret they registered, and recorded
     in the transaction that inserts the row; a create that fails removes
-    them with the account.
+    them with the account. ``env``, the table the agent applies, is recorded
+    in the same transaction.
 
     Runs under the caller's ``held`` set, which must hold the agent's
     account exclusive; it acquires nothing. The grant-all pass reads the
@@ -122,10 +125,11 @@ def realize_agent(
             )
 
     from agentworks.native_locks import LockRequest, account_entity
-    from agentworks.owner_setup.lifecycle import require_prepared_setup
+    from agentworks.owner_setup.lifecycle import require_prepared_setup, require_setup_secrets_resolved
 
     held.require(LockRequest(exclusive=(account_entity(vm.name, linux_user),)), database_path=db.path)
     require_prepared_setup(db, "agent", name, ("agent",), () if setup_plan is None else (setup_plan,))
+    require_setup_secrets_resolved(db, vm, setup_plan, setup_values)
     # Closing the log writes a "Finished" footer, so the block holds it open
     # until rollback commands are logged. The overlay is reported inside it, so
     # a log that cannot close does not leave a created agent's overlay unreported.
@@ -178,6 +182,7 @@ def realize_agent(
                     reserved=applied_files.reserved,
                 )
 
+            from agentworks.env.record import EnvRecord, write_env
             from agentworks.instance_specs import persist_creation_overlay, refuse_orphan_creation_state
 
             with db.transaction():
@@ -190,6 +195,7 @@ def realize_agent(
                     grant_all=grant_all_workspaces,
                 )
                 overlay_outcome = persist_creation_overlay(db, "agent", name, overlay)
+                write_env(db, "agent", name, EnvRecord({"agent": env.entries}), operation="agent-create")
                 if applied_files.entries:
                     from agentworks.declared_files.record import write_files
 

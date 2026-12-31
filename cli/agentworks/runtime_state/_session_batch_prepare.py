@@ -110,13 +110,17 @@ def prepare(
         authorized = operation == "restart" and observations.get(target.name) is SessionStatus.RUNNING
         targets[index] = replace(target, running_authorized=authorized)
         if launching and target.blocked is None:
+            status = observations.get(target.name, SessionStatus.UNKNOWN)
             sessions.validate_session_observed_policy(
                 target.session,
-                observations.get(target.name, SessionStatus.UNKNOWN),
+                status,
                 replace_running=operation == "restart",
                 force=force,
                 intent=intent,
                 running_restart_authorized=authorized,
+            )
+            sessions.require_launch_emission_readable(
+                db, target.session, target.vm, status, replace_running=operation == "restart"
             )
     confirm()
     desired = DesiredRuntimeState.RUNNING if launching else DesiredRuntimeState.STOPPED
@@ -232,23 +236,12 @@ def prepare(
             except NativeLockBusyError as error:
                 targets[index] = replace(target, blocked=str(error))
                 continue
-            workload_names = tuple(
-                dict.fromkeys(
-                    (
-                        *secret_union(prepared.secret_nodes),
-                        *(
-                            decl.name
-                            for decl in compute_needed_secrets(
-                                prepared.secret_targets,
-                                registry,
-                                allow_transient_auto_declare=True,
-                            )
-                        ),
-                    )
-                )
-            )
-            for name in workload_names:
+            node_names = secret_union(prepared.secret_nodes)
+            for name in node_names:
                 resolver.register_name(name)
+            env_secrets = compute_needed_secrets(prepared.secret_targets, registry, allow_transient_auto_declare=True)
+            resolver.register(env_secrets)
+            workload_names = tuple(dict.fromkeys((*node_names, *(decl.name for decl in env_secrets))))
         targets[index] = replace(
             target,
             secret_names=tuple(dict.fromkeys((*provider_names, *workload_names))),

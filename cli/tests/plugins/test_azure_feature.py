@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
+import os
 import shlex
 import subprocess
 from collections.abc import Callable
@@ -14,18 +16,24 @@ import pytest
 
 from agentworks.capabilities.conformance import conformance_error
 from agentworks.capabilities.descriptor import descriptor_for
-from agentworks.capabilities.feature import FeatureEmission
-from agentworks.capabilities.feature.setup import UserFeatureInvocation, UserFeatureRetirement
+from agentworks.capabilities.feature import FeatureEmission, FeatureFacetConfig
+from agentworks.capabilities.feature.base import FEATURE_FACETS
+from agentworks.capabilities.feature.setup import (
+    UserFeatureInvocation,
+    UserFeatureRetirement,
+    VMFeatureInvocation,
+    VMFeatureRetirement,
+)
 from agentworks.errors import AgentworksError, ConfigError, ExternalError, StateError, UserAbort
 from agentworks.execution import cancellation
-from agentworks.execution.access import Agent
-from agentworks.execution.requests import Bytes, NoInput, Script
+from agentworks.execution.access import Admin, Agent
+from agentworks.execution.requests import Bytes, Command, NoInput, PythonProgram, Script
 from agentworks.execution.results import Completed, Result
 from agentworks.feature_setup.emission import accepted_emission
 from agentworks.owner_setup.outcomes import Redactor
 from agentworks.plugins.azure import PLUGIN
-from agentworks.plugins.azure.feature import HINT_NAME, AzureFeature, AzureUserConfig
-from tests.vm_access_support import Call, RecordingVMAccess, check_result, is_command_check
+from agentworks.plugins.azure.feature import HINT_NAME, INSTALL_MARKER, AzureFeature, AzureUserConfig
+from tests.vm_access_support import WRITTEN_IDENTITY, Call, RecordingVMAccess, check_result, is_command_check
 
 _SECRET = "s3cret-value"
 _TENANT = "00000000-0000-0000-0000-000000000000"
@@ -57,13 +65,15 @@ class FakeAz:
     As the real one does, it lists one account per subscription and keeps
     credentials apart from that list. With ``one_subscription`` every client
     has the same one, so a sign-in replaces the listed account, whose
-    credential stays.
+    credential stays. With ``no_subscriptions`` a sign-in that does not allow
+    for that stores its credential and then fails.
     """
 
     installed: bool = True
     accounts: list[tuple[str, str]] = field(default_factory=list)
     unlisted: list[str] = field(default_factory=list)
     one_subscription: bool = False
+    no_subscriptions: bool = False
     active: tuple[str, str] | None = None
     refuse_login: bool = False
     after_login: Callable[[], None] = lambda: None
@@ -105,6 +115,9 @@ class FakeAz:
                     # A tool can echo what it was given.
                     return 1, b"", f"AADSTS7000215: invalid secret {_SECRET}".encode()
                 account = (_option(argv, "username"), _option(argv, "tenant"))
+                if self.no_subscriptions and "--allow-no-subscriptions" not in argv:
+                    self.unlisted.append(account[0])
+                    return 1, b"", b"No subscriptions found"
                 if self.one_subscription:
                     self.unlisted += [client for client, _ in self.accounts if client != account[0]]
                     self.accounts = []
@@ -166,10 +179,10 @@ def guest(db) -> Guest:
     return Guest(az, access)
 
 
-def test_the_plugin_publishes_a_conforming_feature_that_implements_the_user_facet_only() -> None:
+def test_the_plugin_publishes_a_conforming_feature_with_a_vm_and_a_user_facet() -> None:
     assert AzureFeature in PLUGIN.capabilities["feature"]
     assert conformance_error(descriptor_for("feature"), AzureFeature) is None
-    assert [facet for facet in ("vm", "user", "workspace") if AzureFeature.implements(facet)] == ["user"]  # type: ignore[arg-type]
+    assert [facet for facet in FEATURE_FACETS if AzureFeature.implements(facet)] == ["vm", "user"]
 
 
 def test_config_names_its_secret_as_a_reference_and_requires_tenant_and_client_ids() -> None:
@@ -194,14 +207,12 @@ def test_sign_in_sends_the_secret_on_standard_input_only_and_verifies_the_identi
     assert _CLIENT in hint and _TENANT in hint and _SECRET not in hint
     assert subscription is None or subscription in hint
     # Core accepts it as it is: a valid name, and text within what a hint may hold.
-    assert accepted_emission(emission, Redactor()).hints == {HINT_NAME: hint}
+    assert accepted_emission(emission, (), nameable=()).hints == {HINT_NAME: hint}
 
     login, *rest = guest.az.commands
     assert login[:2] == ["login", "--service-principal"]
     assert _option(login, "username") == _CLIENT and _option(login, "tenant") == _TENANT
     assert "--password=@-" in login
-    # A principal with no subscription can still sign in.
-    assert "--allow-no-subscriptions" in login
     expected = [["account", "show"]] if subscription is None else [["account", "set"], ["account", "show"]]
     assert [command[:2] for command in rest] == expected
     if subscription is not None:
@@ -216,6 +227,27 @@ def test_sign_in_sends_the_secret_on_standard_input_only_and_verifies_the_identi
         assert _SECRET not in script.source and _SECRET not in script.env.values()
         assert script.env == {"SCOPE": "scope-value"}
     assert guest.az.active == (_CLIENT, _TENANT)
+
+
+def test_a_principal_with_no_subscription_signs_in_unless_config_requires_one(db, guest) -> None:
+    guest.az.no_subscriptions = True
+    guest.init(db, _config())
+    assert guest.az.active == (_CLIENT, _TENANT)
+
+    guest.az.accounts, guest.az.active = [], None
+    with pytest.raises(ExternalError):
+        guest.init(db, _config(require_subscriptions=True))
+    # The refused attempt leaves no credential behind.
+    assert guest.az.accounts == [] and guest.az.unlisted == []
+
+
+def test_requiring_a_subscription_does_not_sign_out_the_client_already_signed_in(db, guest) -> None:
+    guest.az.accounts = [(_CLIENT, _TENANT)]
+    guest.az.no_subscriptions = True
+    with pytest.raises(ExternalError):
+        guest.init(db, _config(require_subscriptions=True), prior=_config())
+    assert guest.az.accounts == [(_CLIENT, _TENANT)]
+    assert len(guest.incomplete) == 1
 
 
 def test_a_certificate_is_kept_as_a_file_and_signs_in_by_its_path_alone(db, guest) -> None:
@@ -238,11 +270,12 @@ def test_a_certificate_is_kept_as_a_file_and_signs_in_by_its_path_alone(db, gues
         "AZURE_CLIENT_ID": _CLIENT,
         "AZURE_CLIENT_CERTIFICATE_PATH": path,
     }
-    assert accepted_emission(emission, Redactor((_SECRET,))).env == emission.env
+    assert accepted_emission(emission, (_SECRET,), nameable=()).env == emission.env
 
 
-def test_the_client_secret_method_keeps_no_file() -> None:
+def test_the_client_secret_method_and_the_vm_facet_keep_no_file() -> None:
     assert AzureFeature("dev", _config(), facet="user", owner_kind="agent").scope_files() == {}
+    assert AzureFeature("base", {}, facet="vm", owner_kind="vm").scope_files() == {}
 
 
 def test_a_secret_read_from_bytes_that_are_not_utf8_is_sent_as_those_bytes(db, guest) -> None:
@@ -496,3 +529,205 @@ def test_the_same_client_reports_its_certificate_lost_only_until_a_sign_in_repla
     with pytest.raises(ExternalError):
         guest.init(db, config, prior=_certificate_config())
     assert not any(_CLIENT in reason for reason in guest.incomplete)
+
+
+@dataclass
+class FakeVM:
+    """A VM whose system ``az`` the installer provides, with the feature's marker file."""
+
+    access: RecordingVMAccess
+    version: str | None = None
+    """What the ``az`` on the system ``PATH`` reports as its version, or ``None`` when there is none."""
+    version_output: bytes | None = None
+    admin_has_az: bool = False
+    marked: bool = False
+    installer: Result = field(default_factory=lambda: Result(Completed(0)))
+    installs_az: bool = True
+    redactor: Redactor = field(default_factory=Redactor)
+    environment: dict[str, str] = field(default_factory=dict)
+    private_environment: dict[str, str] = field(default_factory=dict)
+    events: list[str] = field(default_factory=list)
+    installers: list[Script] = field(default_factory=list)
+
+    def answer(self, call: Call) -> Result | None:
+        request = call.request
+        if isinstance(request, PythonProgram):
+            operation, argument = request.args
+            return self._file(operation, json.loads(argument))
+        if request.elevated:
+            self.events.append("install")
+            self.installers.append(request)
+            if self.installer.completion == Completed(0) and self.installs_az:
+                self.version = "2.94.1"
+            return self.installer
+        if is_command_check(request):
+            return check_result(request, 0 if self.admin_has_az or self.version else 20)
+        # Anything else must see the VM as any user would: no startup files, no scope env.
+        assert request.env == {}
+        if isinstance(request, Command):
+            assert request.argv == ("az", "version", "--output=json")
+            reported = json.dumps({"azure-cli": self.version, "azure-cli-core": "0.0.1"}).encode()
+            return Result(Completed(0), reported if self.version_output is None else self.version_output)
+        assert isinstance(request, Script) and not request.login and not request.interactive
+        return Result(Completed(127 if self.version is None else 0))
+
+    def _file(self, operation: str, params: dict[str, Any]) -> Result:
+        assert params["path"] == INSTALL_MARKER
+        if operation == "stat":
+            observed: dict[str, Any] = {"kind": "absent", "mode": None, "digest": None}
+            if self.marked:
+                observed = {"kind": "file", "mode": 0o644, "digest": hashlib.sha256(b"").hexdigest()}
+            return Result(Completed(0), json.dumps(observed).encode())
+        assert operation == "write" and (params["mode"], params["parent_mode"]) == (0o644, 0o755)
+        self.events.append("mark")
+        self.marked = True
+        return Result(Completed(0), WRITTEN_IDENTITY)
+
+    def _common(self, db: Any) -> dict[str, Any]:
+        return {
+            "vm": db.get_vm("box"),
+            "access": self.access,
+            "files": self.access.files(),
+            "environment": self.environment,
+            "redactor": self.redactor,
+        }
+
+    def init(self, db: Any) -> None:
+        invocation = VMFeatureInvocation(**self._common(db), private_environment=self.private_environment)
+        assert AzureFeature("base", {}, facet="vm", owner_kind="vm").vm_init(invocation) == FeatureEmission()
+
+    def retire(self, db: Any) -> None:
+        invocation = VMFeatureRetirement(**self._common(db), prior_config=FeatureFacetConfig())
+        AzureFeature("base", None, facet="vm", owner_kind="vm").vm_retire(invocation)
+
+    def elevated(self) -> list[Any]:
+        return [request for request in self.access.requests() if request.elevated]
+
+
+@pytest.fixture
+def machine(db) -> FakeVM:
+    db.insert_vm("box", site="local", hostname="box")
+    result = FakeVM(RecordingVMAccess([], Admin()))
+    result.access.answer = result.answer
+    return result
+
+
+@pytest.mark.parametrize("admin_has_az", [False, True], ids=["none", "admin-only"])
+def test_a_vm_without_the_cli_gets_it_installed_as_the_features_own(db, machine, admin_has_az) -> None:
+    machine.admin_has_az = admin_has_az
+    machine.init(db)
+    # Marked first, so an interrupted install is still known to be the feature's.
+    assert machine.events == ["mark", "install"]
+    assert len(machine.elevated()) == 2
+
+
+def test_the_features_own_install_is_updated_whatever_its_version(db, machine) -> None:
+    machine.version, machine.marked = "2.1.0", True
+    machine.init(db)
+    assert machine.events[-1] == "install"
+
+
+@pytest.mark.parametrize("version", ["2.66.0", "2.100.1", "3.0.0"])
+def test_an_install_from_elsewhere_is_only_checked(db, machine, version) -> None:
+    machine.version = version
+    machine.init(db)
+    assert machine.elevated() == []
+
+
+def test_an_older_install_from_elsewhere_is_refused_and_left_alone(db, machine) -> None:
+    machine.version = "2.9.1"
+    with pytest.raises(StateError) as refused:
+        machine.init(db)
+    assert "2.9.1" in str(refused.value) and "2.66.0" in str(refused.value) and refused.value.hint
+    assert machine.elevated() == []
+
+
+@pytest.mark.parametrize("reported", [b"", b"[]", b'{"azure-cli": 2}', b'{"azure-cli": "' + b"9" * 5000 + b'.0.0"}'])
+def test_a_version_that_cannot_be_read_is_a_recoverable_error(db, machine, reported) -> None:
+    machine.version, machine.version_output = "2.66.0", reported
+    with pytest.raises(ExternalError):
+        machine.init(db)
+    assert machine.elevated() == []
+
+
+def test_only_proxy_settings_reach_the_installer_and_private_ones_win(db, machine) -> None:
+    machine.environment = {
+        "TOKEN": "scope-secret",
+        "PATH": "/home/admin/bin",
+        "HTTPS_PROXY": "http://scope:1",
+        "no_proxy": "internal",
+    }
+    machine.private_environment = {"https_proxy": "http://private:1", "OTHER": "private-secret"}
+    machine.init(db)
+    (installer,) = machine.installers
+    assert installer.env == {"https_proxy": "http://private:1", "no_proxy": "internal"}
+    assert installer.stdin == NoInput() and not installer.login
+
+
+def test_a_failed_installer_is_quoted_redacted_and_the_next_run_finishes_it(db, machine) -> None:
+    # The installer prints its own refusals on standard output.
+    machine.installer = Result(Completed(100), b"no package for this system, via http://user:pr0xy-pass@proxy\n")
+    machine.redactor = Redactor(("pr0xy-pass",))
+    with pytest.raises(ExternalError) as failed:
+        machine.init(db)
+    assert "no package for this system" in str(failed.value) and "pr0xy-pass" not in str(failed.value)
+    assert machine.marked
+    machine.installer = Result(Completed(0))
+    machine.init(db)
+    assert machine.version is not None and len(machine.installers) == 2
+
+
+def test_an_installer_that_succeeds_without_providing_the_cli_is_an_error(db, machine) -> None:
+    machine.installs_az = False
+    with pytest.raises(StateError) as failed:
+        machine.init(db)
+    assert failed.value.hint
+
+
+_FAKE_CURL = """\
+#!/bin/sh
+fail=
+for word in "$@"; do
+  case "$word" in --*) ;; -*f*) fail=1 ;; esac
+done
+if [ "$ANSWER" = error-page ] && [ -n "$fail" ]; then
+  echo "curl: (22) error" >&2
+  exit 22
+fi
+[ "$ANSWER" = empty ] || echo 'echo ran; echo ran-stderr >&2; exit 7'
+[ "$ANSWER" != truncated ] || exit 18
+"""
+"""``curl`` answering with a script that says it ran. As the real one does, it prints an HTTP error's page unless given
+``-f``, and what arrived before a connection broke."""
+
+
+@pytest.mark.parametrize(
+    ("answer", "status"), [("script", 7), ("error-page", 22), ("truncated", 18), ("empty", 1), ("broken-dpkg", 2)]
+)
+def test_the_installer_runs_only_once_its_whole_script_arrived(db, machine, tmp_path, answer, status) -> None:
+    machine.init(db)
+    dpkg = '#!/bin/sh\n[ "$ANSWER" != broken-dpkg ] || exit 2\necho configured\n'
+    for name, source in (("curl", _FAKE_CURL), ("dpkg", dpkg)):
+        (tmp_path / name).write_text(source)
+        (tmp_path / name).chmod(0o755)
+    environment = {**os.environ, "PATH": f"{tmp_path}:{os.environ['PATH']}", "ANSWER": answer}
+    completed = subprocess.run(
+        ["sh"], input=machine.installers[0].source.encode(), env=environment, capture_output=True, check=False
+    )
+    assert completed.returncode == status
+    # Everything said, on either stream, is in the one a failure quotes from.
+    assert completed.stderr == b""
+    lines = completed.stdout.decode().splitlines()
+    if answer == "script":
+        assert lines == ["configured", "ran", "ran-stderr"]
+    else:
+        assert "ran" not in lines
+
+
+def test_dropping_the_vm_activation_changes_nothing_and_restoring_it_resumes_updates(db, machine) -> None:
+    machine.init(db)
+    machine.events.clear()
+    machine.retire(db)
+    assert machine.events == [] and machine.marked
+    machine.init(db)
+    assert machine.events[-1] == "install"

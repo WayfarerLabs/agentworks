@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import TYPE_CHECKING
 
 import agentworks.sessions.manager as _mgr
@@ -25,12 +25,12 @@ if TYPE_CHECKING:
     from agentworks.capabilities.base import OperationScope
     from agentworks.config import Config
     from agentworks.db import AgentRow, Database, SessionRow, VMRow, WorkspaceRow
+    from agentworks.env.applied import EnvScopes
     from agentworks.execution.access import VMAccess
     from agentworks.orchestration.node import Node
     from agentworks.resources import Registry
     from agentworks.secrets import SecretTarget
     from agentworks.sessions.nodes import LiveSessionNode
-    from agentworks.sessions.template import SessionTemplate
     from agentworks.sessions.templates import ResolvedSessionTemplate
     from agentworks.vms.initializer.phase_a import OperationLog
     from agentworks.vms.nodes import LiveVMNode
@@ -55,13 +55,23 @@ class SessionLaunchDefinition:
     session_node: LiveSessionNode
     nodes: tuple[Node, ...]
     scope: OperationScope
-    env_target: SecretTarget
+    env_scopes: EnvScopes
+    """What the launch composes, validates and records: its ancestors' applied env and the session's planned table.
+
+    What features emitted joins only once a launch is known to be needed
+    (:func:`prepare_session_launch`).
+    """
     replace_running: bool
     running_restart_authorized: bool
     force: bool
     intent: HarnessLaunchIntent
     inputs: tuple[object, ...]
     """What the definition was built from besides its session and VM rows: see :func:`launch_inputs`."""
+
+    @property
+    def env_target(self) -> SecretTarget:
+        """The launch's env chain, for validating it, collecting its secrets and recording what it declares."""
+        return self.env_scopes.target(label=f"session={self.session.name}")
 
 
 def launch_inputs(
@@ -162,6 +172,7 @@ def prepare_session_definition(
     """Resolve the local definition and graph before infrastructure activation."""
     from agentworks.agents.nodes import live_agent_node
     from agentworks.capabilities.harness_integration import ensure_harness_integration_enabled, harness_integration_for
+    from agentworks.env.applied import applied_scopes, planned_table
     from agentworks.feature_setup.session import bind_session_features, validate_session_feature_context
     from agentworks.orchestration.walk import walk
     from agentworks.resources.access import ensure_recipe_enabled
@@ -171,28 +182,31 @@ def prepare_session_definition(
     workspace = _mgr._require_workspace(db, session.workspace_name)
     agent = db.get_agent(session.agent_name) if session.agent_name is not None else None
     vm = _mgr._require_vm_for_workspace(db, workspace)
-    inputs = launch_inputs(db, session, vm, workspace, agent)
+    mode = SessionMode(session.mode)
+    with db.snapshot():
+        inputs = launch_inputs(db, session, vm, workspace, agent)
+        # What features emitted waits for :func:`prepare_session_launch`, which knows whether anything launches.
+        ancestors = applied_scopes(
+            db,
+            registry,
+            vm,
+            workspace=workspace,
+            agent=agent,
+            admin=mode is SessionMode.ADMIN,
+            emission=False,
+        )
     if vm.vm_uuid != vm_node.row.vm_uuid:
         raise StateError("session parent changed during selection", entity_kind="session", entity_name=session.name)
     from agentworks.vms.manager import require_vm_ssh_boundary
 
     require_vm_ssh_boundary(db, config, vm)
-    template = _mgr._resolve_template(registry, session.template, db=db, instance_name=session.name)
-    from typing import cast
-
-    from agentworks.instance_specs import ensure_effective_references_enabled, get_instance_overlay
+    layered = _mgr._resolve_layered_template(registry, session.template, db=db, instance_name=session.name)
+    template = layered.value
+    env_scopes = replace(ancestors, session=planned_table(layered))
+    from agentworks.instance_specs import ensure_effective_references_enabled
     from agentworks.sessions.template import effective_references, validate_effective_harness
-    from agentworks.sessions.templates import resolve_template_with_provenance
 
-    stored_overlay = get_instance_overlay(db, "session", session.name)
-    if stored_overlay is not None:
-        layered = resolve_template_with_provenance(
-            registry,
-            session.template,
-            overlay=cast("SessionTemplate", stored_overlay.declaration),
-            instance_name=session.name,
-        )
-        template = layered.value
+    if db.instance_state.get_desired_overlay("session", session.name) is not None:
         ensure_effective_references_enabled(
             registry, effective_references(template, ("session", session.name), layered.provenance)
         )
@@ -216,11 +230,13 @@ def prepare_session_definition(
         # without a session facet, all before the secret boundary.
         features=bind_session_features(registry, session.name, template.features),
     )
-    context_values = _mgr._session_context_values(
-        db, vm, workspace, session.name, SessionMode(session.mode), session.agent_name
+    context = _mgr._session_context_values(db, vm, workspace, session.name, mode, session.agent_name)
+    session_node.harness_integration.prepare_context(context, intent=intent)
+    validate_session_feature_context(session_node.features, context)
+    nodes = tuple(walk(session_node))
+    _mgr._check_session_env(
+        db, registry, env_scopes, session_name=session.name, context=context, vm=vm, workspace=workspace, agent=agent
     )
-    session_node.harness_integration.prepare_context(context_values, intent=intent)
-    validate_session_feature_context(session_node.features, context_values)
     return SessionLaunchDefinition(
         db=db,
         config=config,
@@ -234,18 +250,9 @@ def prepare_session_definition(
         workspace_node=workspace_node,
         agent_node=agent_node,
         session_node=session_node,
-        nodes=tuple(walk(session_node)),
+        nodes=nodes,
         scope=_mgr._session_scope(db, session, workspace, vm),
-        env_target=_mgr._session_secret_target(
-            registry,
-            db=db,
-            vm=vm,
-            ws=workspace,
-            session_name=session.name,
-            session_template=template,
-            mode=SessionMode(session.mode),
-            agent_name=session.agent_name,
-        ),
+        env_scopes=env_scopes,
         replace_running=replace_running,
         running_restart_authorized=running_restart_authorized,
         force=force,
@@ -301,8 +308,39 @@ def require_session_launch_identity(definition: SessionLaunchDefinition) -> Sess
     return session
 
 
+def require_launch_emission_readable(
+    db: Database, session: SessionRow, vm: VMRow, status: SessionStatus, *, replace_running: bool
+) -> None:
+    """Refuse a launch that a feature setup record of its VM, workspace or agent would stop, before it changes anything.
+
+    ``status`` is the session's as last observed. A session that is running
+    and stays so, or whose VM is to stay stopped, launches nothing and needs
+    no such record. One whose status is unknown may need it, so it is refused
+    too. This only finds the refusal early: the launch composes what
+    :func:`prepare_session_launch` reads.
+    """
+    from agentworks.feature_setup.state import read_feature_setup
+
+    if vm.desired_runtime_state is DesiredRuntimeState.STOPPED:
+        return
+    if status is SessionStatus.RUNNING and not replace_running:
+        return
+    read_feature_setup(db, "vm", vm.name)
+    read_feature_setup(db, "workspace", session.workspace_name)
+    if session.agent_name is not None:
+        read_feature_setup(db, "agent", session.agent_name)
+
+
 def prepare_session_launch(definition: SessionLaunchDefinition) -> PreparedSessionLaunch:
-    """Classify eligibility and preflight this session without writing evidence."""
+    """Classify eligibility and preflight this session without writing evidence.
+
+    The caller holds the session's lock set, and launches what this returns
+    under it or prepares again under the set it launches from. A session that needs a
+    launch takes what its ancestors' features emitted here, in the one read
+    the launch composes and records. A record of it that cannot be read
+    refuses that launch before its secrets are collected, and never a session
+    that needs none.
+    """
     from agentworks.capabilities.base import RunContext
     from agentworks.harness_setup.readiness import require_setup_ready
     from agentworks.sessions.tmux import startup_protection_enabled
@@ -385,6 +423,12 @@ def prepare_session_launch(definition: SessionLaunchDefinition) -> PreparedSessi
         current, vm=definition.vm, config=config, db=db, admin=admin, logger=None
     )
     if not recovered_startup or definition.replace_running:
+        definition = replace(
+            definition,
+            env_scopes=definition.env_scopes.with_current_emission(
+                db, vm=definition.vm.name, workspace=definition.workspace.name, agent=current.agent_name
+            ),
+        )
         context = RunContext(
             config=config,
             operation_scope=definition.scope,
@@ -536,14 +580,13 @@ def validate_session_values(prepared: PreparedSessionLaunch, values: Mapping[str
     if not prepared.requires_launch:
         return
     definition = prepared.definition
-    _mgr._resolve_session_env(
+    _mgr._compose_session_env(
         definition.registry,
+        definition.env_scopes,
         values=values,
-        db=definition.db,
         vm=definition.vm,
         ws=definition.workspace,
         session_name=definition.session.name,
-        session_template=definition.template,
         mode=SessionMode(definition.session.mode),
         agent_name=definition.session.agent_name,
         linux_user=_mgr._resolve_session_linux_user(definition.db, definition.session, definition.vm),

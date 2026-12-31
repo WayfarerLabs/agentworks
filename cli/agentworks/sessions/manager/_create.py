@@ -114,10 +114,7 @@ def _reload_vm(db: Database, target_vm_name: str) -> VMRow:
     reload the address check could spuriously raise. Inside the activation
     gate create runs on the row the gate admitted instead
     (:func:`_require_addressed`), which its lock set compares with the
-    database. (The pre-create SecretTarget read only ``vm.template``, which
-    a refresh cannot change, so the pre-refresh row was safe to target; the
-    nodes keep their construction row, whose identity fields a refresh
-    cannot change either.)
+    database.
     """
     refreshed_vm = db.get_vm(target_vm_name)
     if refreshed_vm is None:
@@ -381,6 +378,8 @@ def create_session(
     # gate).
     from dataclasses import replace
 
+    from agentworks.env.applied import applied_scopes
+    from agentworks.owner_setup.lifecycle import require_setup_secrets_resolved
     from agentworks.recheck import (
         agent_fields,
         layer_inputs,
@@ -422,9 +421,18 @@ def create_session(
     current_vm = _reload_vm(db, plan.target_vm_name)
     require_plan_current(current_vm)
     plan = replace(plan, vm=current_vm)
-    # The layers the graph, the pending owners' setup and the session's env target are built from: the
+    # The layers the graph, the pending owners' setup and the session's env are built from: the
     # VM's, and an existing workspace's and agent's; compared again under the set.
-    layers = layer_inputs(db, plan.vm, plan.existing_ws, plan.existing_agent)
+    with db.snapshot():
+        layers = layer_inputs(db, plan.vm, plan.existing_ws, plan.existing_agent)
+        ancestors = applied_scopes(
+            db,
+            registry,
+            plan.vm,
+            workspace=plan.existing_ws,
+            agent=plan.existing_agent,
+            admin=plan.is_admin_mode,
+        )
     graph = _build_session_graph(
         db,
         config,
@@ -434,6 +442,7 @@ def create_session(
         session_overlay=session_overlay,
         workspace_overlay=workspace_overlay,
         agent_overlay=agent_overlay,
+        ancestors=ancestors,
         interaction=interaction,
     )
 
@@ -490,25 +499,20 @@ def create_session(
                     entity_name=plan.name,
                     hint="Run the command again with another name.",
                 )
+            # What features emitted is no declared layer, so the comparison above does not see it. It may now
+            # name a secret no prompt asked for: refuse before either ephemeral is created, not when its
+            # setup or the session composes.
+            graph.env_scopes.with_current_emission(
+                db,
+                vm=vm.name,
+                workspace=None if plan.existing_ws is None else plan.existing_ws.name,
+                agent=None if plan.existing_agent is None else plan.existing_agent.name,
+            ).require_resolved(secret_values)
+            for pending in (graph.pending_workspace, graph.pending_agent):
+                if pending is not None:
+                    require_setup_secrets_resolved(db, vm, pending.setup_plan, secret_values)
             if plan.new_workspace:
                 _guard_vm_status(current_vm)
-            # The session's env composes from the rows as they are now; refuse a
-            # binding that needs a secret the resolve above never asked for.
-            from agentworks.secrets import require_targets_resolved
-
-            require_targets_resolved(
-                [
-                    graph.session_secret_target(
-                        vm,
-                        None if plan.new_workspace else db.get_workspace(plan.workspace_name),
-                        None if plan.existing_agent is None else db.get_agent(plan.existing_agent.name),
-                    )
-                ],
-                secret_values,
-                entity_kind="session",
-                entity_name=plan.name,
-                message=f"session '{plan.name}' now needs a secret this command did not resolve",
-            )
 
             # ===== Dependency-ordered roll-forward (S11) ========================
             #

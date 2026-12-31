@@ -18,6 +18,7 @@ from typing import TYPE_CHECKING
 
 import pytest
 
+from agentworks.secrets import SecretTarget
 from agentworks.secrets.policy import TtyInteractionPolicy
 from agentworks.vms import manager as vm_manager
 from tests.conftest import ManifestDoc, fake_installed_programs
@@ -182,7 +183,6 @@ def test_env_targets_join_the_site_secret_pass(
     boundary pass; the operation never opens a second session."""
     from agentworks.bootstrap import build_registry
     from agentworks.env import EnvEntry
-    from agentworks.secrets import SecretTarget
 
     monkeypatch.setenv("AW_SECRET_API_KEY", "k")
     monkeypatch.setattr(vm_manager, "_is_tailscale_reachable", lambda host: True)

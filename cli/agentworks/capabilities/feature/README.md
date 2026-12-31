@@ -92,9 +92,9 @@ class Example(Feature):
   overridden is an error the operator sees before any mutation.
 - **`vm_init` and `user_init` each require the matching `vm_retire` or `user_retire`.** Registration
   refuses a feature that overrides the init without its retire. Core calls the retire operation when
-  an owner drops an activation that previously ran. A facet that leaves nothing behind says so with
-  a retire operation that does nothing. There is no workspace retirement, because workspace setup
-  runs only at creation.
+  an owner drops an activation that previously ran. A facet that leaves nothing behind, or only
+  something meant to stay, says so with a retire operation that does nothing. There is no workspace
+  retirement, because workspace setup runs only at creation.
 - **`config_for(facet)` returns the facet's config model**, `FeatureFacetConfig` by default. Every
   model a feature offers extends `FeatureFacetConfig`; registration refuses one that does not.
   Offering config says nothing about support: the method override does.
@@ -272,16 +272,39 @@ owner's harness integrations in the same operation, descendants' setup, sessions
 successful init replaces the record's emission, a failed one keeps the previous emission (unless the
 activation [keeps files](#files-kept-at-the-owners-scope) and its config changed), and retirement
 clears it before the retire operation runs. `invocation.environment` therefore already holds what
-earlier features of the same owner emitted.
+earlier features of the same owner emitted. Emit the same value while nothing has changed: a running
+session that took one which then changes reads as stale until it is restarted.
 
-Emitted env is literal and public within its scope. The contract:
+An env entry is a literal string, or a `SecretEnvEntry` (`agentworks.env.entry`) that names a
+secret:
 
-- Never emit a secret or anything derived from one. Core refuses a name or a value equal to one of
-  the activation's own secrets, which catches only a secret handed straight back. It cannot see a
-  token a tool minted, or a secret copied from the scope's env. Review enforces the rest.
+```python
+return FeatureEmission(env={"EXAMPLE_REGION": config.region, "EXAMPLE_TOKEN": SecretEnvEntry(secret=config.token)})
+```
+
+Emit a secret by name when the owner's workloads need the credential the operator gave this
+activation, not only the facet's run. The record holds the name. Every later command that composes
+the owner's env resolves the secret's current value, so a rotated value needs no reinit, and may
+prompt for it. A session facet's named secret is used for its one launch.
+
+Emitted env is visible to everything in its scope. The contract:
+
+- Never emit a secret's value or anything derived from one. Core refuses a name or a literal equal
+  to one of the activation's own secrets, which catches only a secret handed straight back. It
+  cannot see a token a tool minted, or a secret copied from the scope's env. Review enforces the
+  rest.
+- Name only a secret that a config field outside `env` and `files` references, as for a kept file. A
+  private secret stays private to the facet's run. A workspace facet may name none: nothing runs it
+  again, so once that secret was retired every session in the workspace would be stuck.
+- Emitting a secret by name puts its value in the environment of everything that runs in the scope.
+  The documentation of the config field it comes from says so, since the operator otherwise expects
+  the value to stay private to the facet.
+- An init that fails keeps a name it emitted before only while such a field still references that
+  secret.
 - Names are shell variable names outside `AGENTWORKS_*` and the launch's own `_AGW_` names, and an
   entry fits a request (`execution.envelope.checked_env`).
-- Values are used as they are: no `${agw:...}` interpolation happens on them.
+- Values are used as they are, a named secret's included: no `${agw:...}` interpolation happens on
+  them.
 
 A violation fails the entry as any recoverable facet failure does, and nothing of that emission is
 stored.

@@ -16,6 +16,7 @@ from ._prepare import (
     OFF,
     _block_family,
     _needs_running_vm,
+    block_unreadable_launches,
     prepare_local_workloads,
     session_vm_name,
 )
@@ -148,8 +149,7 @@ def _observe_providers(invocation: RuntimeInvocation) -> None:
         if name in invocation.failed_families:
             continue
         try:
-            wants_running = _needs_running_vm(invocation, name)
-            if wants_running:
+            if _needs_running_vm(invocation, name):
                 trust.require_record(name)
             context = vms.prepare_vm_runtime(
                 invocation.db,
@@ -164,6 +164,9 @@ def _observe_providers(invocation: RuntimeInvocation) -> None:
             if power is VMStatus.UNKNOWN:
                 _block_family(invocation, name, "provider power observation is unknown")
                 continue
+            if power in OFF:
+                block_unreadable_launches(invocation, name)
+            wants_running = _needs_running_vm(invocation, name)
             changed = (
                 wants_running
                 and power in OFF
@@ -228,6 +231,10 @@ def _preview_sessions(invocation: RuntimeInvocation) -> None:
                     raise StateError("guest session observation is unknown")
                 if status is SessionStatus.BROKEN:
                     raise StateError("guest session requires explicit force recovery")
+                if target is DesiredRuntimeState.RUNNING:
+                    sessions.require_launch_emission_readable(
+                        invocation.db, session, context.vm, status, replace_running=False
+                    )
                 changed = status is not (
                     SessionStatus.RUNNING if target is DesiredRuntimeState.RUNNING else SessionStatus.STOPPED
                 )

@@ -14,7 +14,9 @@ from agentworks.artifacts.state import read_captures
 from agentworks.capabilities.feature.setup import FeatureInvocation, UserFeatureInvocation
 from agentworks.capabilities.harness_integration.kinds import HarnessIntegrationEntry
 from agentworks.capabilities.harness_integration.shell import ShellIntegration
+from agentworks.env.applied import ScopeTable
 from agentworks.env.entry import EnvEntry
+from agentworks.env.record import EnvRecord, write_env
 from agentworks.errors import AgentworksError, StateError
 from agentworks.execution.oplog import OperationLogFile as _RealOperationLogFile
 from agentworks.feature_setup.model import FeatureRecord, FeatureSetupState
@@ -23,9 +25,7 @@ from agentworks.harness_setup.state import read_native_setup
 from agentworks.origin import Origin
 from agentworks.owner_setup.lifecycle import (
     apply_agent_setup,
-    prepare_agent_setup,
     prepare_vm_setup,
-    prepare_workspace_setup,
     read_applied_setup,
 )
 from agentworks.owner_setup.outcomes import SetupFailure, raise_setup_failures, setup_completion_suffix
@@ -40,6 +40,7 @@ from agentworks.workspaces.realize import realize_workspace
 from agentworks.workspaces.templates import ResolvedTemplate
 from tests.capabilities.test_native_setup_lifecycle import native, vm
 from tests.declared_files._apply_support import no_files
+from tests.env_support import prepare_agent, prepare_workspace, table
 from tests.feature_fixtures import DoubleFeature, doubles, operations
 from tests.nested_locks_support import holding_vm
 from tests.owner_setup_support import harness_inputs
@@ -73,12 +74,10 @@ def registry():
 
 
 @pytest.fixture
-def parent(monkeypatch):
-    """The VM's live template, which an agent and a workspace inherit env from."""
-    template = resolve_vm({})
-    template.env = _env(VM_ONLY="system", VM_TOKEN={"secret": "vm-secret"})
-    monkeypatch.setattr("agentworks.vms.templates.resolve_live_template", lambda *a: template)
-    return template
+def parent(db, vm):
+    """The VM's applied env, which an agent and a workspace inherit."""
+    applied = table(_env(VM_ONLY="system", VM_TOKEN={"secret": "vm-secret"})).entries
+    write_env(db, "vm", vm.name, EnvRecord({"vm": applied, "admin": {}}), operation="vm-create")
 
 
 @pytest.fixture
@@ -116,7 +115,7 @@ def test_a_fresh_owner_runs_features_before_harness_setup_and_commits_with_its_r
         second={},
     )
     if kind == "agent":
-        plan = prepare_agent_setup(
+        plan = prepare_agent(
             db,
             registry,
             vm=vm,
@@ -126,7 +125,7 @@ def test_a_fresh_owner_runs_features_before_harness_setup_and_commits_with_its_r
             ),
         )
     else:
-        plan = prepare_workspace_setup(
+        plan = prepare_workspace(
             db,
             registry,
             vm=vm,
@@ -137,7 +136,7 @@ def test_a_fresh_owner_runs_features_before_harness_setup_and_commits_with_its_r
             root="/work/project",
         )
     assert plan is not None
-    assert set(plan.secret_names(registry)) == {"vm-secret", "token-secret", "feature-secret"}
+    assert {decl.name for decl in plan.secret_declarations(registry)} == {"vm-secret", "token-secret", "feature-secret"}
     failures: list[SetupFailure] = []
 
     def create() -> None:
@@ -154,6 +153,7 @@ def test_a_fresh_owner_runs_features_before_harness_setup_and_commits_with_its_r
                 setup_plan=plan,
                 setup_values=_VALUES,
                 declared_files=no_files("agent"),
+                env=ScopeTable({}),
                 held=held,
             )
         else:
@@ -168,6 +168,7 @@ def test_a_fresh_owner_runs_features_before_harness_setup_and_commits_with_its_r
                 setup_plan=plan,
                 setup_values=_VALUES,
                 declared_files=no_files("workspace"),
+                env=ScopeTable({}),
                 held=held,
             )
         raise_setup_failures(failures)
@@ -343,7 +344,7 @@ def test_agent_reinit_converges_then_retires_a_dropped_activation(db, registry, 
     db.insert_agent("agent", vm.name, "agt-agent")
 
     def reinit(features: dict[str, CapabilityConfig]) -> list[SetupFailure]:
-        plan = prepare_agent_setup(
+        plan = prepare_agent(
             db, registry, vm=vm, name="agent", template=ResolvedAgentTemplate("default", features=features)
         )
         failures: list[SetupFailure] = []
@@ -374,14 +375,14 @@ def test_agent_reinit_converges_then_retires_a_dropped_activation(db, registry, 
     assert operations() == [("double", "user_init"), ("double", "user_init"), ("double", "user_retire")]
     assert read_feature_setup(db, "agent", "agent").records == ()
     # What is left is the owner's capture, now empty, as after any owner's last declared artifact is removed.
-    after = prepare_agent_setup(db, registry, vm=vm, name="agent", template=ResolvedAgentTemplate("default"))
+    after = prepare_agent(db, registry, vm=vm, name="agent", template=ResolvedAgentTemplate("default"))
     assert after is not None and after.features is None
     assert not harness_inputs(after).activations and not read_captures(db, "agent", "agent")["agent"].inputs
 
 
 def test_an_owner_with_only_features_captures_for_their_hints_and_resolves_only_what_it_runs(db, registry, vm, parent):
     def names(features: dict[str, CapabilityConfig]) -> set[str]:
-        plan = prepare_agent_setup(
+        plan = prepare_agent(
             db, registry, vm=vm, name="agent", template=ResolvedAgentTemplate("default", features=features)
         )
         assert plan is not None and plan.features is not None
@@ -412,7 +413,7 @@ def test_preparation_refuses_a_bad_activation_before_the_secret_boundary(
     if problem == "unimplemented":
         monkeypatch.setattr(DoubleFeature, "implements", classmethod(lambda cls, facet: False))
     with pytest.raises(AgentworksError):
-        plan = prepare_agent_setup(
+        plan = prepare_agent(
             db,
             registry,
             vm=vm,
@@ -420,7 +421,7 @@ def test_preparation_refuses_a_bad_activation_before_the_secret_boundary(
             template=ResolvedAgentTemplate("default", features=_features(double=config)),
         )
         assert plan is not None
-        plan.secret_names(registry)
+        plan.secret_declarations(registry)
     assert DoubleFeature.observed == []
 
 
@@ -428,7 +429,7 @@ def test_a_feature_record_appearing_after_an_empty_preparation_refuses_before_co
     db, registry, vm, native, monkeypatch
 ):
     template = ResolvedAgentTemplate("default")
-    assert prepare_agent_setup(db, registry, vm=vm, name="a", template=template) is None
+    assert prepare_agent(db, registry, vm=vm, name="a", template=template) is None
     later = FeatureSetupState(records=(FeatureRecord(component="agent", feature="double", config={}),))
     write_feature_setup(db, "agent", "a", later, operation="agent-create")
     exclusive = Mock()
@@ -446,6 +447,7 @@ def test_a_feature_record_appearing_after_an_empty_preparation_refuses_before_co
             setup_plan=None,
             setup_values={},
             declared_files=no_files("agent"),
+            env=ScopeTable({}),
             held=held,
         )
     exclusive.assert_not_called()

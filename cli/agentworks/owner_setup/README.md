@@ -8,7 +8,7 @@ they share, and the one place that composes them.
 | Module         | What it holds                                                                         |
 | -------------- | ------------------------------------------------------------------------------------- |
 | `outcomes.py`  | What a setup run produces, how it is reported, and what makes its text safe to print. |
-| `scope_env.py` | The env a setup facet runs with, built from its scope's authored env.                 |
+| `scope_env.py` | The env a setup facet runs with, built from its scope's authored and emitted env.     |
 | `lifecycle.py` | The `prepare_*` and `apply_*` functions the owning commands call around setup.        |
 
 Session commands also use `outcomes.py`, to report a session's harness setup.
@@ -39,10 +39,17 @@ warning or applied state.
 
 ## Scope env
 
-`setup_environment` renders the env a facet operation inherits: the authored winners of its scope's
-layers, with every `AGENTWORKS_*` name removed and core's identity values added. Both engines build
-their invocations' `environment` with it, from the same `SecretTarget`, so a feature and a harness
-integration of one owner see the same scope env.
+`setup_environment` renders the env a facet operation inherits: the authored and emitted winners of
+its scope's layers, with every `AGENTWORKS_*` name removed and core's identity values added. Both
+engines build their invocations' `environment` with it, from the same `SecretTarget`, so a feature
+and a harness integration of one owner see the same scope env.
+
+A plan's `SecretTarget` holds the scope's authored env and, apart from it, the secrets that its
+ancestors' emitted entries name (`handed_on`), so those are collected and no declaration changes.
+The owner's own previous emission is left out, both as a source of secrets and in deciding which
+entry wins: the operation replaces it, and a secret it still names may be gone. For the same reason
+the admin's plan leaves out the VM's, which the same reinit replaces first. What the owner's
+features emit in this run can name only their activations' secrets, which the plan registers.
 
 ## Lifecycle
 
@@ -53,14 +60,20 @@ holds the feature engine's inputs, the harness engine's inputs, or both; a part 
 engine has no activation, no declared artifact and no prior record for the component. The command
 registers the plan's secrets with its resolver, so they join that resolution.
 
+An agent's or a workspace's setup also composes the VM's applied `env`. Its command reads that
+itself, with the layers it compares again under its lock set, and passes it to `prepare_*` as
+`scopes`. It asks `needs_setup` first, so an owner with no setup to run does not read it.
+
 Under the lock set it holds, and before it changes the owner on the VM, the command calls
-`require_prepared_setup`, which refuses if setup records appeared for a part the plan skipped. A
-reinit then calls `withdraw_outdated_emissions`, which ends what a dropped feature, or one whose
-kept files a changed config replaces, last emitted, since the declared files change before any
-feature runs. After its core mutation the command calls the matching `apply_*` function with the
-plan and the resolved values. `apply_*` runs the component's features, then its harness
-integrations, as one identity and on one access. That order is a property of this one function. A
-failed feature is collected and does not stop the harness integrations.
+`require_prepared_setup`, which refuses if setup records appeared for a part the plan skipped. An
+agent or workspace operation also calls `require_setup_secrets_resolved`, which refuses when the
+VM's record has come to name a secret the command did not resolve. A reinit then calls
+`withdraw_outdated_emissions`, which ends what a dropped feature, or one whose kept files a changed
+config replaces, last emitted, since the declared files change before any feature runs. After its
+core mutation the command calls the matching `apply_*` function with the plan and the resolved
+values. `apply_*` runs the component's features, then its harness integrations, as one identity and
+on one access. That order is a property of this one function. A failed feature is collected and does
+not stop the harness integrations.
 
 `apply_*` returns an `AppliedSetup`: the records each engine produced. Agent and workspace creation
 insert the owner's row last, so they run setup buffered: nothing is written until

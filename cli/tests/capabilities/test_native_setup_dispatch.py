@@ -26,7 +26,7 @@ from agentworks.harness_setup.state import read_native_setup, write_native_setup
 from agentworks.owner_setup.outcomes import Redactor, SetupFailure
 from agentworks.plugins import Plugin, seated_plugin
 from agentworks.schema import CapabilityConfig
-from agentworks.secrets.orchestration import SecretTarget
+from agentworks.secrets import SecretTarget
 from tests.nested_locks_support import holding_vm, run_setup_held
 from tests.owner_setup_support import harness_plan
 from tests.plugins._fixtures import ConformingHarnessIntegration

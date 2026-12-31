@@ -28,7 +28,7 @@ from agentworks.harness_setup.state import write_native_setup
 from agentworks.owner_setup.outcomes import SetupFailure
 from agentworks.plugins import Plugin, seated_plugin
 from agentworks.schema import CapabilityConfig
-from agentworks.secrets.orchestration import SecretTarget
+from agentworks.secrets import SecretTarget
 from tests.artifacts._fixtures import group, received
 from tests.native_setup_fixtures import LocalFixtureAccount
 from tests.nested_locks_support import run_setup_held

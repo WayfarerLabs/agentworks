@@ -15,7 +15,6 @@ from agentworks.capabilities.feature import FeatureEmission
 from agentworks.capabilities.feature.setup import UserFeatureInvocation
 from agentworks.capabilities.harness_integration.setup import UserSetupInvocation
 from agentworks.env.identity import ResourceContext
-from agentworks.env.merge import EmittedEnv
 from agentworks.errors import StateError
 from agentworks.feature_setup.inputs import FeatureInputs
 from agentworks.feature_setup.state import read_feature_setup
@@ -29,7 +28,7 @@ from agentworks.owner_setup.outcomes import (
 )
 from agentworks.plugins import Plugin, seated_plugin
 from agentworks.schema import CapabilityConfig
-from agentworks.secrets.orchestration import SecretTarget
+from agentworks.secrets import SecretTarget
 from tests.nested_locks_support import run_feature_setup_held, run_setup_held
 from tests.plugins._fixtures import ConformingFeature, ConformingHarnessIntegration
 from tests.vm_access_support import Admin, RecordingVMAccess
@@ -140,7 +139,7 @@ def _feature_engine(db: Database) -> Iterator[Engine]:
             admin_files=invocation.files,
             values={},
             context=context,
-            ancestors=EmittedEnv(),
+            ancestors={},
             operation="fixture",
             failures=failures,
             log_warning=warn,

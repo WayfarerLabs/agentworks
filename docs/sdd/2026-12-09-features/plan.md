@@ -21,6 +21,8 @@ private review and CI are clean:
 10. **Emitted env that names a secret.**
 11. **The Azure CLI's install**, in the Azure feature's VM facet, by the operator's ruling of
     2026-12-25.
+12. **`require_subscriptions`** in the Azure feature's user facet, by the operator's ruling of
+    2026-12-27.
 
 Each PR's docs describe exactly what that PR makes true.
 
@@ -171,13 +173,13 @@ success, failure and interruption.
 
 ## PR 10: Emitted env that names a secret
 
-- [ ] `FeatureEmission.env` accepts the secret arm; acceptance, record version, composition
-- [ ] Secret collection reads emitted names at every composition site; a record that changed in
+- [x] `FeatureEmission.env` accepts the secret arm; acceptance, record version, composition
+- [x] Secret collection reads emitted names at every composition site; a record that changed in
       between is a conflict, found before a setup command changes the VM; a retired secret never
       blocks its owner's reinit, the admin's part of `vm reinit` included
-- [ ] `agw env show` redacts and attributes it
-- [ ] Tests per the design; guide and README
-- [ ] Draft PR opened, review dispositions recorded in its description
+- [x] `agw env show` redacts and attributes it
+- [x] Tests per the design; guide and README
+- [x] Draft PR opened (#1099), review dispositions recorded in its description
 
 Done when a secret the test double emits by name reaches a later session, exec and setup with its
 current value, a rotation needs no reinit, and no record or output holds the value.
@@ -186,14 +188,25 @@ current value, a rotation needs no reinit, and no record or output holds the val
 
 Design: [`azure-lld.md`](azure-lld.md), "The VM facet".
 
-- [ ] `vm_init` installs, updates or checks `az`; `vm_retire` leaves it
-- [ ] The user facet's hint for a missing `az` names the VM facet
-- [ ] Tests per the design; guides, the plugin's topic and sample config
-- [ ] Draft PR opened, review dispositions recorded in its description
+- [x] `vm_init` installs, updates or checks `az`; `vm_retire` leaves it
+- [x] The user facet's hint for a missing `az` names the VM facet
+- [x] Tests per the design; guides, the plugin's topic and sample config
+- [x] Draft PR opened (#1112), review dispositions recorded in its description
 
 Done when a VM whose template activates `azure` has an `az` after create, an install of the
 feature's own is current after every reinit, and an `az` something else installed is checked but
 never changed.
+
+## PR 12: Requiring a subscription
+
+Design: [`azure-lld.md`](azure-lld.md), "Config" and "Apply".
+
+- [x] `require_subscriptions` omits `--allow-no-subscriptions`; the default keeps it
+- [x] Tests for both settings; the guide
+
+Done when a service principal that can see no subscription signs in by default and fails setup when
+the flag is set, leaving no new client signed in; a client the record already names stays signed in
+and is reported.
 
 ## Closeout
 

@@ -19,6 +19,7 @@ import pytest
 from agentworks import output
 from agentworks.db import Database, InitStatus
 from agentworks.errors import ExternalError, ValidationError
+from agentworks.secrets import SecretTarget
 from agentworks.secrets.policy import TtyInteractionPolicy
 from agentworks.secrets.resolver import Resolver
 
@@ -209,7 +210,6 @@ def test_realizers_receive_the_same_prepared_setup_after_one_resolve(
     """Pending setup joins the eager boundary and reaches the realizer unchanged."""
     from agentworks.harness_setup.inputs import SetupInputs
     from agentworks.owner_setup.lifecycle import OwnerSetupPlan
-    from agentworks.secrets.orchestration import SecretTarget
     from agentworks.sessions.manager import create_session
     from tests.owner_setup_support import harness_plan
 

@@ -19,7 +19,7 @@ from agentworks.harness_setup.readiness import evaluate_setup
 from agentworks.harness_setup.state import read_native_setup, write_native_setup
 from agentworks.owner_setup.outcomes import Redactor
 from agentworks.schema import CapabilityConfig
-from agentworks.secrets.orchestration import SecretTarget
+from agentworks.secrets import SecretTarget
 from agentworks.secrets.policy import TtyInteractionPolicy
 from agentworks.workspaces.manager import rehome_workspace
 from tests.artifacts.test_git_excludes import file, git

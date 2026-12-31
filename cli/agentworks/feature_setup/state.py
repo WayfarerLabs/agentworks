@@ -14,10 +14,10 @@ if TYPE_CHECKING:
     from agentworks.db import Database
     from agentworks.db.instance_state import InstanceKind, JsonObject
 
-# Version 2 added ``emitted_env`` and version 3 ``emitted_hints``. An older record is a current
-# one that emitted nothing of what its version lacks.
-_VERSION = 3
-_READABLE_VERSIONS = (1, 2, _VERSION)
+# Version 2 added ``emitted_env``, version 3 ``emitted_hints``, and version 4 the emitted env entry
+# that names a secret. An older record is a current one that emitted nothing of what its version lacks.
+_VERSION = 4
+_READABLE_VERSIONS = (1, 2, 3, _VERSION)
 _COMPONENTS: dict[str, frozenset[FeatureComponent]] = {
     "vm": frozenset({"vm", "admin"}),
     "agent": frozenset({"agent"}),
@@ -30,7 +30,7 @@ class UnsupportedFeatureSetupVersionError(StateError):
 
 
 def encode_feature_setup(state: FeatureSetupState) -> VersionedPayload:
-    """Encode typed evidence; its env and hints are what features emitted, never a secret or an authored value."""
+    """Encode typed evidence; its env and hints are what features emitted, never a secret's or an authored value."""
     return VersionedPayload(_VERSION, cast("JsonObject", state.model_dump(mode="json")))
 
 
@@ -63,28 +63,26 @@ def canonicalize_feature_setup(record: AppliedStateSlice) -> VersionedPayload:
 def read_feature_setup(db: Database, kind: InstanceKind, name: str) -> FeatureSetupState:
     """Read one owner's slice; an owner with none has no feature evidence.
 
-    A slice this release cannot read raises an error that names the owner.
+    Only this slice is read, so another damaged row stops nothing. One this
+    release cannot read raises an error that names the owner.
     """
-    for record in db.instance_state.get_applied_slices(kind, name):
-        if record.key is not AppliedStateKey.FEATURE_SETUP:
-            continue
-        try:
-            return decode_feature_setup(record)
-        except UnsupportedFeatureSetupVersionError as error:
-            raise UnsupportedFeatureSetupVersionError(
-                f"feature setup evidence for {kind} '{name}' requires a different Agentworks version",
-                entity_kind=kind,
-                entity_name=name,
-                hint=error.hint,
-            ) from None
-        except StateError:
-            raise StateError(
-                f"stored feature setup evidence for {kind} '{name}' is malformed",
-                entity_kind=kind,
-                entity_name=name,
-                hint="Run 'agw doctor' to inspect the record. Back up the state database before repairing it.",
-            ) from None
-    return FeatureSetupState()
+    try:
+        record = db.instance_state.get_applied_slice(kind, name, AppliedStateKey.FEATURE_SETUP)
+        return FeatureSetupState() if record is None else decode_feature_setup(record)
+    except UnsupportedFeatureSetupVersionError as error:
+        raise UnsupportedFeatureSetupVersionError(
+            f"feature setup evidence for {kind} '{name}' requires a different Agentworks version",
+            entity_kind=kind,
+            entity_name=name,
+            hint=error.hint,
+        ) from None
+    except StateError:
+        raise StateError(
+            f"stored feature setup evidence for {kind} '{name}' is malformed",
+            entity_kind=kind,
+            entity_name=name,
+            hint="Run 'agw doctor' to inspect the record. Back up the state database before repairing it.",
+        ) from None
 
 
 def write_feature_setup(

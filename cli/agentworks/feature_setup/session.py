@@ -16,7 +16,6 @@ from agentworks.errors import AgentworksError, StateError, UserAbort
 from agentworks.feature_setup.emission import accepted_emission
 from agentworks.feature_setup.inputs import bind_activations, private_env, render_private_environment
 from agentworks.feature_setup.private_files import private_files_on_vm
-from agentworks.owner_setup.outcomes import Redactor
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Collection, Mapping
@@ -54,6 +53,9 @@ class SessionEmission:
 
     environment: dict[str, str] = field(repr=False)
     """The launch env: the composed session env, resolved secrets included, with what the features emitted."""
+
+    names: frozenset[str]
+    """The env names whose value in :attr:`environment` a feature emitted, in place of any composed one."""
 
     hints: tuple[tuple[str, Mapping[str, str]], ...] = field(repr=False)
     """Each feature's emitted hints, in declaration order, for the session's artifact capture."""
@@ -111,7 +113,7 @@ def run_session_features(
         try:
             with private_files_on_vm(feature, call, admin_files=admin_files) as paths:
                 emission: object = feature.session_init(replace(call, private_files=paths))
-            emitted = accepted_emission(emission, Redactor(call.secrets.values()))
+            emitted = accepted_emission(emission, call.secrets.values(), nameable=feature.shareable_secret_names())
         except UserAbort:
             # The operator stopped it; no feature refused anything.
             raise
@@ -131,10 +133,16 @@ def run_session_features(
                     f"{feature.name} is declared later, so its value is used"
                 )
             emitter[name] = feature.name
-        environment.update({name: value for name, value in emitted.env.items() if name not in authored})
+        environment.update(
+            {
+                name: value if isinstance(value, str) else values[value.secret]
+                for name, value in emitted.env.items()
+                if name not in authored
+            }
+        )
         if emitted.hints:
             hints.append((feature.name, emitted.hints))
-    return SessionEmission(environment, tuple(hints))
+    return SessionEmission(environment, frozenset(emitter).difference(authored), tuple(hints))
 
 
 def _reporter(feature: Feature, invocation: SessionFeatureInvocation) -> Callable[[str], None]:

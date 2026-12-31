@@ -10,6 +10,7 @@ import pytest
 import agentworks.bootstrap as bootstrap
 from agentworks.db import SessionMode
 from agentworks.env.entry import EnvEntry
+from agentworks.env.record import EnvRecord, write_env
 from agentworks.errors import ValidationError
 from agentworks.secrets import SecretTarget
 from agentworks.secrets.policy import TtyInteractionPolicy
@@ -18,6 +19,7 @@ from agentworks.vms.admin import AdminConfig
 from tests._consoles_support import _seed_sessions, _seed_vm, _stub_build_registry, _StubConfig  # noqa: F401
 from tests._tmux_model import TmuxModel
 from tests.console_helpers import create_console_record
+from tests.env_support import table
 
 if TYPE_CHECKING:
     from agentworks.db import Database
@@ -45,7 +47,7 @@ def test_a_resolved_secret_and_bad_pane_context_preserve_all_runtimes(
             "env": {"TOKEN": {"secret": "pane-key"}, "LOCATION": "${agw:session_name}"},
         }
     )
-    monkeypatch.setattr("agentworks.vms.admin_templates.resolve_live_template", lambda *a: admin)
+    write_env(db, "vm", "vm1", EnvRecord({"vm": {}, "admin": table(admin.env).entries}), operation="vm-create")
     model = TmuxModel()
     model.seed_session("aw-console-con", "old")
     model.seed_session("aw-console-build+con", "partial")

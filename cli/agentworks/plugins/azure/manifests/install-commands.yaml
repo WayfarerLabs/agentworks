@@ -1,6 +1,8 @@
 # The azure system plugin's bundled install-command: the Azure CLI, a
 # system-install-command (VM-wide, run as the VM admin; its privileged vendor
-# entry point explicitly uses sudo). Moved out of
+# entry point explicitly uses sudo). It installs once and never updates; the
+# plugin's `azure` feature on a vm-template keeps its own install current
+# instead. Moved out of
 # manifests/builtin/install-commands.yaml when the azure
 # bundle migrated to a system plugin (Phase 11). Published present-but-disabled
 # until an operator opts in with `[plugins] system = ["azure"]`; a vm-template
