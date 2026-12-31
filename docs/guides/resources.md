@@ -416,9 +416,10 @@ spec:
 - The only requirement checked on the launch target is that `claude` is installed. The chosen action
   (resume vs new session) is announced in the pane on start, so it is never silent.
 - Remote Control needs a Claude subscription login and any organization-level enablement Anthropic
-  requires; API-key authentication does not support it. Vim mode and the terminal bell are passed as
-  session-local settings, so they do not rewrite the launch user's shared Claude configuration. The
-  terminal ultimately decides whether a bell is audible, visual, or ignored.
+  requires; API-key authentication and a `claude setup-token` token do not support it. Vim mode and
+  the terminal bell are passed as session-local settings, so they do not rewrite the launch user's
+  shared Claude configuration. The terminal ultimately decides whether a bell is audible, visual, or
+  ignored.
 - `reasoning_effort` forwards an effort choice to Claude for the session. Consult the documentation
   for the Claude version and model on the launch target for the current choices and fallback
   behavior.
@@ -432,6 +433,58 @@ spec:
   every Claude launch, including a real resume, so the resumed process retains those settings. The
   flags, startup parser behavior, and `/goal` composition were checked locally with Claude Code
   2.1.231; Claude still owns agent discovery and validation.
+
+A session whose user never signs in to Claude interactively needs a token, and waits at Claude's
+first-run setup and folder-trust dialog until someone attaches unless both are answered ahead:
+
+```yaml
+apiVersion: agentworks/v1
+kind: secret
+metadata:
+  name: claude-oauth-token
+  description: Long-lived Claude Code token from claude setup-token
+---
+apiVersion: agentworks/v1
+kind: session-template
+metadata:
+  name: claude-unattended
+  description: Claude Code session for unattended use
+spec:
+  harness_integration:
+    name: claude-code
+    skip_onboarding: true
+    trust_workspaces: true
+    auth:
+      oauth_token: claude-oauth-token
+```
+
+- Run `claude setup-token` where you can sign in, and store the token it prints in the secret.
+  Agentworks hands it to this session's process environment as `CLAUDE_CODE_OAUTH_TOKEN`, over any
+  value the session's `env` gives that name. It is in no command line, no other session of the agent
+  and no Agentworks record.
+- `trust_workspaces` lets Claude load a repository's own settings and hooks, which can run commands,
+  without asking. Turn it on only for repositories you trust. At each launch it trusts the workspace
+  folder. Claude may still ask when the workspace is a folder inside a larger repository, or is
+  itself a linked worktree. Folders already trusted stay trusted after you turn it off; to withdraw
+  one, set its `hasTrustDialogAccepted` to `false` in the launch user's `~/.claude.json`, or
+  `<CLAUDE_CONFIG_DIR>/.claude.json` when that variable is set.
+- `skip_onboarding` marks Claude's first-run setup complete for the launch user, and that also stays
+  after you turn it off. Both fields work without a token too, for a user who signed in once and
+  opens new workspaces.
+- Claude can still stop at other startup questions, which Agentworks does not answer:
+  - The Bypass Permissions warning, when `permission_mode` is `bypassPermissions` (as in the
+    `example-claude-yolo` template) or `extra_args` has `--dangerously-skip-permissions`. To accept
+    it ahead, put `"skipDangerousModePermissionPrompt": true` in the settings document that the
+    user's `claude-code` activation imports with
+    [`settings`](native-harness-setup.md#settings-mappings).
+  - MCP servers in a repository's `.mcp.json` that the user has not approved.
+  - `CLAUDE.md` imports of files outside the folder Claude starts in.
+- A `claude setup-token` token cannot use Remote Control, and Claude ignores it under `--bare`, so a
+  template that combines the token with `remote_control: true` or with `--bare` in `extra_args` does
+  not load. A launch warns when the session's environment sets a variable that can keep Claude from
+  using the token, such as `ANTHROPIC_API_KEY` or `CLAUDE_CODE_USE_BEDROCK`.
+- The token belongs to the session template, so agents that need different tokens need different
+  templates. A child template can set its own `auth` over a shared parent.
 
 Claude can background a conversation under another UUID, including after the left-arrow agents
 shortcut is pressed while a tool is running. Agentworks checks explicit `continued-in` records and

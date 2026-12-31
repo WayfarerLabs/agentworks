@@ -249,7 +249,8 @@ def _execute_session_start(
     # existing runtime intact. Stateful integrations decide from their
     # durable target state, not from whether the old tmux process is live.
     # Once decided, an integration may put a per-user launch prerequisite
-    # in place (codex's conversation recorder), which touches no runtime.
+    # in place (codex's conversation recorder, claude-code's first-run
+    # and trust answers), which touches no runtime.
     start_ctx = RunContext(
         config=config,
         operation_scope=scope,
@@ -271,6 +272,7 @@ def _execute_session_start(
     artifact_application = validate_session_application(
         harness_start.artifacts, prepared_artifacts.context, integration=template.harness_integration
     )
+    session_env.update(harness_start.environment)
     if artifact_application.artifacts_dir is not None:
         session_env["AGENTWORKS_ARTIFACTS_DIR"] = artifact_application.artifacts_dir
     require_session_launch_identity(definition)

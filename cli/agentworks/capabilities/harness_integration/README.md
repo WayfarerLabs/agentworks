@@ -127,6 +127,12 @@ and lifecycle transactions; integrations own their native placements and report 
 Authentication files are not supported settings roles. Put session-local secrets in the session's
 environment rather than command text.
 
+There is one exception. When a session's own config asks for it, a launch may record the launch
+user's answer to a startup question that the tool keeps in a shared user file and offers no suitable
+per-process option for. `claude-code`'s `skip_onboarding` and `trust_workspaces` do this. Such an
+edit adds only that answer, writes nothing when it is already there, happens after everything in the
+integration that can refuse the launch, and stays after the field is turned off. Its field says so.
+
 The shared native plugin reconciler holds whole-document native CLI mutations when its association
 comparator cannot verify preservation of listed settings entries. An unrecognized source form can be
 valid native configuration. Describe this as a verification limit rather than a syntax error or
@@ -152,7 +158,9 @@ definitive config for one.
   off. Limited configuration is supported, expressed in Claude Code's own terms: its fields map to
   Claude Code CLI flags, with an `extra_args` escape hatch that passes arguments through verbatim.
   Fresh conversations can also receive a native goal and initial prompt. The custom agent and
-  appended system prompt configure each launched Claude process, including a real resume.
+  appended system prompt configure each launched Claude process, including a real resume. Three
+  opt-in fields help a session start with nobody attached: a token for its own process, and recorded
+  answers to Claude's first-run setup and folder trust.
 - **`codex`** (via the `codex` system plugin) drives an interactive Codex session. Like
   `claude-code`, it launches the tool and, on resume, reattaches to the existing conversation
   instead of starting over when a Codex session exists, and offers limited configuration options.
@@ -223,7 +231,8 @@ session facet. Its session implementation:
   running processes (beyond normal file modification, which is part of the workspace contract)
   whether under its own user or a different user: it must not kill or signal processes it did not
   start, change shared login state, touch another session's tmux, mutate shared tool or system
-  config, hold exclusive locks, or delete files it does not own.
+  config (beyond the startup answers in [A Note on Scope](#a-note-on-scope)), hold exclusive locks,
+  or delete files it does not own.
 - **MUST** keep its effects owned by this session. Shared login, plugin installation and general
   user/workspace/machine configuration belong to explicitly selected setup facets. The artifact
   contract above permits explicitly enabled, narrowly owned native-home packages; their shared
@@ -471,13 +480,11 @@ either. Two rules with teeth:
 
 A field that names a secret (or any other resource) carries a `SecretRef` / `ResourceRef` marker,
 optionally with an owner-templated default. The core reads the markers off the model: total, never
-raising (a malformed field just omits its edge; validation owns the raising). No shipped integration
-marks a field, so extraction yields `()` for all four; the plumbing behind it is live and tested at
-the framework level: the session node exposes the integration's declared references through its
-`config_secret_refs` (what the preflight sweep predicts resolvability over, with owner/usage framing
-sourced to the session template) and derives its bare-name `secret_refs` union from them, with
-values delivered through `ctx.secret(name)`. No shipped integration declares a secret yet, so a
-secret-declaring integration should expect to be the first real exerciser of that path.
+raising (a malformed field just omits its edge; validation owns the raising). The session node
+exposes the integration's declared references through its `config_secret_refs` (what the preflight
+sweep predicts resolvability over, with owner/usage framing sourced to the session template) and
+derives its bare-name `secret_refs` union from them, with values delivered through
+`ctx.secret(name)`. `claude-code`'s `auth.oauth_token` is the shipped example.
 
 #### Config Inheritance, Declared by the Model
 
@@ -549,6 +556,13 @@ unsupported intent leaves the managed tmux runtime and integration-owned state i
   integration-owned identifiers. `codex` fingerprints its recorder before a forced-fresh launch so a
   stale notification cannot immediately rebind the new conversation, while ordinary launches may
   adopt only the candidates its documented decision tree considers safe.
+
+- `HarnessStart.environment` holds private variables for this one launch, such as a secret read with
+  `ctx.secret(name)`. Core adds them to the launched process's environment over any same-named
+  variable from the session's scopes, after the artifact context is built, and neither stores nor
+  prints them. Hand on only an unaltered secret value: the operation redacts the values it resolved,
+  not ones derived from them. Core refuses the names it manages (`AGENTWORKS_*` and the launch
+  identity).
 
 #### The Operator-Facing Decision Line
 
@@ -859,11 +873,6 @@ Known holes the current contract leaves open on purpose, so the boundaries read 
   integrations handle or defer artifacts. A feature cannot yet hand env or hints to the integrations
   that follow it. Core hint emission and hooks remain later work; see
   [agent artifacts](../../artifacts/README.md) for the supported artifact types.
-- **Secrets and integration-owned environment.** The declare-and-receive secret plumbing is in place
-  but no shipped integration declares a config secret. The session template's `env` chain, including
-  secret-backed entries, is the supported way to put an env var (an API key, a tool config-dir
-  override) into the pane today; what does not exist is a way for an integration to contribute env
-  from its OWN config. No design record yet; a first-class surface is future work.
 - **Liveness and headless ops.** The integration chooses a launch command, not "is the workload
   healthy" and not a non-TTY exec mode. Both are plausible extensions of the op surface; no design
   record yet.

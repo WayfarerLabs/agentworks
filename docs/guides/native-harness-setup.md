@@ -206,6 +206,14 @@ different credential behavior. If logout is outside the requested work, leave cr
 and report the remaining native authentication task. Reading this guide authorizes neither logout
 nor temporary reprovisioning.
 
+## Claude Code startup questions
+
+User and workspace setup never signs Claude in, completes its first-run setup or trusts a folder;
+[session template fields](resources.md#harness-integrations) can, at each launch. Claude's home
+folder (`~/.claude` or the `CLAUDE_CONFIG_DIR` override) must resolve inside the user's home for
+them too: a `~/.claude` link that leaves it fails the launch, and so does a `.claude.json` that is a
+link or not valid JSON.
+
 ## Marketplaces and plugins
 
 Claude Code and Codex user configuration has `marketplaces` and `plugins` lists, both empty by

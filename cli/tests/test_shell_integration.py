@@ -295,6 +295,23 @@ def test_core_distinguishes_an_invalid_launch_result_from_not_implemented() -> N
     assert "NoneType" in str(caught.value)
 
 
+@pytest.mark.parametrize("name", ["AGENTWORKS_SESSION", "_AGW_RUN_ID"])
+def test_a_launch_cannot_set_a_variable_core_manages(name: str) -> None:
+    with pytest.raises(StateError) as caught:
+        require_implemented_start(
+            HarnessStart("tool", environment={name: "private"}),
+            intent=HarnessLaunchIntent.CREATE,
+            harness_integration_name="broken",
+            session_name="work",
+        )
+
+    assert name in str(caught.value) and "private" not in str(caught.value)
+
+
+def test_a_launch_decision_shows_no_private_variable() -> None:
+    assert "private" not in repr(HarnessStart("tool", environment={"TOKEN": "private"}))
+
+
 def test_start_falls_back_to_command() -> None:
     result = _harness_integration({"command": "claude"}).start(RunContext())
     assert isinstance(result, HarnessStart)

@@ -28,6 +28,7 @@ from typing import TYPE_CHECKING, Literal, Protocol, Self
 from agentworks.artifacts.application import ArtifactApplication
 from agentworks.capabilities.base import Capability, ScopeLevel
 from agentworks.command_checks import check_required_commands
+from agentworks.env.identity import LAUNCH_IDENTITY_ENV
 from agentworks.errors import StateError
 
 if TYPE_CHECKING:
@@ -65,11 +66,20 @@ if TYPE_CHECKING:
 
 @dataclass(frozen=True)
 class HarnessStart:
-    """An implemented harness launch decision."""
+    """An implemented harness launch decision.
+
+    ``environment`` holds private variables for this one launch. Core adds
+    them to the launched process's environment over any same-named variable
+    from the session's scopes, and stores and prints none. A secret value here
+    must be, unaltered, one the integration's config declares: the operation
+    redacts the values it resolved, not ones derived from them. Names core
+    manages (``AGENTWORKS_*`` and the launch identity) are refused.
+    """
 
     command: str
     note: str | None = None
     artifacts: ArtifactApplication = ArtifactApplication()
+    environment: Mapping[str, str] = field(default_factory=dict, repr=False)
 
 
 @dataclass(frozen=True)
@@ -108,6 +118,16 @@ def require_implemented_start(
 ) -> HarnessStart:
     """Return an implemented launch or raise core's unsupported-intent error."""
     if isinstance(result, HarnessStart):
+        managed = sorted(
+            name for name in result.environment if name.startswith("AGENTWORKS_") or name in LAUNCH_IDENTITY_ENV
+        )
+        if managed:
+            raise StateError(
+                f"session '{session_name}': harness integration '{harness_integration_name}' set "
+                f"{', '.join(managed)}, which Agentworks manages",
+                entity_kind="session",
+                entity_name=session_name,
+            )
         return result
     if isinstance(result, HarnessStartNotImplemented):
         raise StateError(
@@ -433,9 +453,8 @@ class HarnessIntegration(Capability):
         session but not the template whose ``harness_integration`` table
         named the secret, so the reference carries that locating info itself. A
         public accessor, so the node never reaches into the base
-        ``Capability._secret_refs`` private field. Empty for every
-        shipped harness integration (none declares a secret); the
-        plumbing is here for a future secret-declaring harness integration.
+        ``Capability._secret_refs`` private field. Empty for a config
+        that names no secret; ``claude-code``'s ``auth`` names one.
         """
         from dataclasses import replace
 
