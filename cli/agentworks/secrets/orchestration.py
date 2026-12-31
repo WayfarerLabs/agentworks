@@ -74,8 +74,8 @@ class SecretTarget:
 
     Fields mirror ``effective_env``: callers pass the per-scope env dicts
     they would have passed to ``effective_env`` for actual execution.
-    Admin and agent are mutually exclusive (the merge layer raises
-    ``ValueError`` if both are set).
+    Admin and agent are mutually exclusive (:meth:`effective_env`
+    raises ``ValueError`` if both are set).
 
     Targets do not carry DB rows. Callers read each scope's env first (a
     launch through :func:`agentworks.env.applied.applied_scopes`) and
