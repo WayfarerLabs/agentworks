@@ -37,10 +37,10 @@ the warning before removal. A scheduled issue records work; it does not authoriz
 
 ## Active compatibility windows
 
-| Input                                         | Owner and scope                                                        | Canonical input                                   | Warning releases      | Planned removal                                                               |
-| --------------------------------------------- | ---------------------------------------------------------------------- | ------------------------------------------------- | --------------------- | ----------------------------------------------------------------------------- |
-| `mise_install_before`                         | Admin and agent templates, and VM admin and agent instance specs       | `mise_minimum_release_age`                        | CLI 0.22.x and 0.23.x | 0.24.0, [issue #1119](https://github.com/WayfarerLabs/agentworks/issues/1119) |
-| A VM, workspace or agent with no `env` record | `env/unrecorded.py`: shells and sessions take its current declarations | Its `env` record, written when it is next applied | CLI 0.23.x            | 0.24.0, [issue #1147](https://github.com/WayfarerLabs/agentworks/issues/1147) |
+| Input                                         | Owner and scope                                                  | Canonical input                                   | Warning releases      | Planned removal                                                               |
+| --------------------------------------------- | ---------------------------------------------------------------- | ------------------------------------------------- | --------------------- | ----------------------------------------------------------------------------- |
+| `mise_install_before`                         | Admin and agent templates, and VM admin and agent instance specs | `mise_minimum_release_age`                        | CLI 0.22.x and 0.23.x | 0.24.0, [issue #1119](https://github.com/WayfarerLabs/agentworks/issues/1119) |
+| A VM, workspace or agent with no `env` record | `env/unrecorded.py`                                              | Its `env` record, written when it is next applied | CLI 0.23.x            | 0.24.0, [issue #1147](https://github.com/WayfarerLabs/agentworks/issues/1147) |
 
 An instance spec saved with `mise_install_before` is read without a notice, and `agw doctor` does
 not report it: the operator has nothing to change, because the removal migrates saved specs.

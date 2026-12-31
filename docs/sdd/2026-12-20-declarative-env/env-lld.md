@@ -520,13 +520,13 @@ ruling.
 - **0.24.0.** `env/unrecorded.py` is deleted; `applied_scopes` raises `StateError` for an owner with
   no record, naming its remedy, as it does for one that does not decode, and loses `registry` and
   `tolerant_workspace`. Describe and doctor already label such scopes from their records. `env show`
-  keeps its per-scope list and drops its table when any scope's status is never applied
-  ([section 9](#9-env-show)). The one change in describe: `include_launch_env`, which already reads
-  each ancestor's record, reports a running session with an unrecorded ancestor as `not-recorded`,
-  its remedy naming each such ancestor's apply verb, since a restart cannot run until they are
-  applied and an empty stand-in would otherwise read as drift. The 0.24.0 upgrade guide says to
-  apply every scope doctor lists before upgrading, first declaring a template of the stored name for
-  a workspace whose template is not in config.
+  keeps its per-scope list and drops its table when the VM, admin, workspace or agent it reads was
+  never applied ([section 9](#9-env-show)). The one change in describe: `include_launch_env`, which
+  already reads each ancestor's record, reports a running session with an unrecorded ancestor as
+  `not-recorded`, its remedy naming each such ancestor's apply verb, since a restart cannot run
+  until they are applied and an empty stand-in would otherwise read as drift. The 0.24.0 upgrade
+  guide says to apply every scope doctor lists before upgrading, first declaring a template of the
+  stored name for a workspace whose template is not in config.
 
 Doctor's check is `_append_unrecorded_env(group, database, inspection)`, called after
 `_report_instance_state` in `check_database` (`doctor_state.py:226`): `WARN` "env never applied" for

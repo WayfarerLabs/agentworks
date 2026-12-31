@@ -21,7 +21,7 @@ The `env` that features emit, which may name a secret, joins the same reader one
 scope's declarations. The operator chose on 2026-12-27 to merge the features series first, so #1100
 includes that join. The HLA and LLD were amended there to match the build.
 
-It ships in 0.23.0. The operator held that release for #1100.
+It will ship in 0.23.0, which the operator held for #1100.
 
 The permanent homes are:
 
@@ -29,10 +29,11 @@ The permanent homes are:
   one place precedence is decided), `inspection.py` and `show.py` (what the commands report), and
   `unrecorded.py` (the upgrade fallback);
 - `docs/adrs/0030-operations-compose-env-from-applied-records.md`;
-- `cli/README.md`: "Environment Variables and Secrets";
+- `cli/README.md`: "Environment Variables and Secrets", and `cli/command-reference.md` for
+  describe's JSON;
 - `cli/agentworks/db/README.md`: the `env` applied state;
 - the `concept-templating` and `concept-secrets` guide topics;
-- `docs/guides/idempotency.md`, and `docs/guides/upgrading-to-0.23.md`.
+- `docs/guides/idempotency.md`, `docs/guides/features.md`, and `docs/guides/upgrading-to-0.23.md`.
 
 No permanent doc refers to this directory.
 
@@ -55,9 +56,9 @@ No permanent doc refers to this directory.
 - **CI:** green on `d239e57ce`, on Linux (Python 3.12, 3.13 and 3.14) and Windows.
 
 **Not validated live.** An upgrade of a released 0.22 install, so the fallback has run only in
-tests; Windows and WSL2; any VM platform but Lima; and a feature that emits a secret's name, which
-no stock feature does. The operator merged #1100 with these gaps listed in the reports. No issue
-tracks them.
+tests; admin-mode sessions; Windows and WSL2; any VM platform but Lima; damaged records, and batch
+starts and restarts, which the reports do not mention; and a feature that emits a secret's name,
+which no stock feature does. The operator merged #1100 with these gaps. No issue tracks them.
 
 ## Known and accepted
 
