@@ -20,20 +20,22 @@ from agentworks.declared_files.apply import apply_files
 from agentworks.declared_files.entry import FileEntry, declared_mode
 from agentworks.declared_files.permissions import MODE_HINT, permission_changes
 from agentworks.declared_files.places import FilesPlace
-from agentworks.declared_files.prepare import CapturedSource, PreparedFiles, files_plan, workspace_files_plan
+from agentworks.declared_files.prepare import CapturedSource, PreparedFiles, files_plan
 from agentworks.declared_files.record import PlaintextContent, RecordedFile, write_files
 from agentworks.errors import ConfigError, ValidationError
 from agentworks.execution.files import Absent, FilesObservation, ObservedPath
 from agentworks.instance_specs import parse_instance_spec
 from agentworks.resources.registry import Registry
+from agentworks.workspaces.templates import resolve_strict_template_with_provenance
 from tests.conftest import ManifestDoc, write_cfg
 from tests.declared_files._apply_support import ModeledGuest, digest, plan
 
 if TYPE_CHECKING:
     from pathlib import Path
 
+    from agentworks.applied_set import ProvisionedScope
     from agentworks.db import Database
-    from agentworks.declared_files.record import ComponentFiles, FilesComponent
+    from agentworks.declared_files.record import ComponentFiles
     from tests.conftest import CapturedOutput
 
 CONTENT = "never-echoed"
@@ -113,7 +115,7 @@ def test_a_template_mode_yaml_reads_as_a_number_is_refused_at_load_naming_the_ke
 
 
 @pytest.mark.parametrize("component", ["vm", "admin", "agent", "workspace"])
-def test_a_declared_mode_takes_the_place_of_the_scopes(component: FilesComponent) -> None:
+def test_a_declared_mode_takes_the_place_of_the_scopes(component: ProvisionedScope) -> None:
     assert declared_mode(component, FileEntry.model_validate({"text": "t", "mode": "0660"})) == 0o660
 
 
@@ -158,8 +160,14 @@ def test_a_stored_instance_spec_mode_is_planned(
     config = make_config(manifests=[ManifestDoc("workspace-template", "team", {"files": {"base": {"text": "b\n"}}})])
     workspace = db.get_workspace("work")
     assert workspace is not None
+    registry = build_registry(config)
 
-    planned = workspace_files_plan(db, build_registry(config), workspace).files
+    planned = files_plan(
+        registry,
+        "workspace",
+        workspace.name,
+        resolve_strict_template_with_provenance(db, registry, workspace.name, workspace.template),
+    ).files
 
     assert {key: entry.mode for key, entry in planned.items()} == {"base": 0o660, "bin/run": 0o770}
 

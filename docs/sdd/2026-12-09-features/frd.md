@@ -233,6 +233,15 @@ Two later answers, to questions about the finished work:
   [Yes: a facet may return values straight from its config, values it worked out while it ran, or
   both.] The operator confirmed: "Great! Keep it." (message 25).
 
+## Operator rulings, 2026-12-27
+
+Given at the terminal, on whether `feature/azure` signs in with `--allow-no-subscriptions`:
+
+> We could make it an arg but it should probably default to allow. My vote is to default to using it
+> and provide an optional flag to require-subscriptions.
+
+[Every sign-in already allowed it. The flag is `require_subscriptions`, off by default.]
+
 ## Assumptions
 
 Stated to the operator in Agention thread #549 and accepted on 2026-12-25, assumption 2 as the

@@ -12,8 +12,8 @@ from agentworks.artifacts.application import ArtifactApplication
 from agentworks.artifacts.declarations import ArtifactDefinitions, ArtifactsConfig, HintArtifactSpec
 from agentworks.capabilities.harness_integration.kinds import HarnessIntegrationEntry
 from agentworks.capabilities.harness_integration.shell import ShellIntegration
+from agentworks.env.applied import ScopeTable
 from agentworks.env.entry import EnvEntry
-from agentworks.env.merge import EmittedEnv
 from agentworks.errors import ExternalError, StateError
 from agentworks.execution.errors import CommandFailed
 from agentworks.execution.oplog import OperationLogFile as _RealOperationLogFile
@@ -25,19 +25,20 @@ from agentworks.harness_setup.state import read_native_setup, write_native_setup
 from agentworks.native_locks import NativeLockBusyError, native_locks
 from agentworks.native_locks.rows import vm_exclusive
 from agentworks.origin import Origin
-from agentworks.owner_setup.lifecycle import prepare_agent_setup, prepare_vm_setup, prepare_workspace_setup
+from agentworks.owner_setup.lifecycle import prepare_vm_setup
 from agentworks.owner_setup.outcomes import SetupFailure, raise_setup_failures
 from agentworks.resources.registry import Registry
 from agentworks.schema import CapabilityConfig
+from agentworks.secrets import SecretTarget
 from agentworks.vms.admin import AdminConfig
 from agentworks.vms.templates import resolve_from_dict as resolve_vm
 from agentworks.workspaces.locks import workspace_create_request
 from agentworks.workspaces.realize import realize_workspace
 from agentworks.workspaces.templates import ResolvedTemplate
 from tests.declared_files._apply_support import applying_no_files, no_files
+from tests.env_support import prepare_agent, prepare_workspace
 from tests.nested_locks_support import holding_vm
 from tests.owner_setup_support import harness_inputs, harness_plan
-from tests.secret_target_support import authored_target
 from tests.vm_access_support import answer_destination_identity
 
 # Every access a command builds is the recording fake: these tests run no ssh.
@@ -62,10 +63,9 @@ def vm(db):
     return db.insert_vm("box", site="fixture", hostname="box", admin_username="admin")
 
 
-def test_empty_setup_does_not_resolve_ancestor_env(db, registry, vm, monkeypatch):
-    monkeypatch.setattr("agentworks.vms.templates.resolve_live_template", lambda *a: pytest.fail("unused ancestor env"))
-    assert prepare_agent_setup(db, registry, vm=vm, name="agent", template=ResolvedAgentTemplate("default")) is None
-    assert prepare_workspace_setup(db, registry, vm=vm, name="project", template=ResolvedTemplate("default")) is None
+def test_empty_setup_prepares_nothing(db, registry, vm):
+    assert prepare_agent(db, registry, vm=vm, name="agent", template=ResolvedAgentTemplate("default")) is None
+    assert prepare_workspace(db, registry, vm=vm, name="project", template=ResolvedTemplate("default")) is None
     assert prepare_vm_setup(db, registry, name=vm.name, template=resolve_vm({}), admin=AdminConfig()) == ()
 
 
@@ -73,13 +73,12 @@ def test_direct_only_declarations_prepare_every_owning_setup_without_activations
     config = ArtifactsConfig(declare=ArtifactDefinitions(hints={"note": HintArtifactSpec(text="direct context")}))
     parent = resolve_vm({})
     parent.artifacts = config
-    monkeypatch.setattr("agentworks.vms.templates.resolve_live_template", lambda *a: parent)
     system, admin = prepare_vm_setup(db, registry, name=vm.name, template=parent, admin=AdminConfig(artifacts=config))
-    agent = prepare_agent_setup(
-        db, registry, vm=vm, name="worker", template=ResolvedAgentTemplate("default", artifacts=config)
+    agent = prepare_agent(
+        db, registry, vm=vm, name="worker", template=ResolvedAgentTemplate("default", artifacts=config), vm_env={}
     )
-    workspace = prepare_workspace_setup(
-        db, registry, vm=vm, name="project", template=ResolvedTemplate("default", artifacts=config)
+    workspace = prepare_workspace(
+        db, registry, vm=vm, name="project", template=ResolvedTemplate("default", artifacts=config), vm_env={}
     )
     assert agent is not None and workspace is not None
     owners = (system, admin, agent, workspace)
@@ -97,24 +96,25 @@ def test_direct_only_declarations_prepare_every_owning_setup_without_activations
 def test_component_inputs_keep_only_ancestors_and_retirement(db, registry, vm, monkeypatch):
     parent = resolve_vm({})
     parent.env = _env(VM="vm")
-    monkeypatch.setattr("agentworks.vms.templates.resolve_live_template", lambda *a: parent)
     selected = {"shell": CapabilityConfig.model_validate({})}
     agent = harness_inputs(
-        prepare_agent_setup(
+        prepare_agent(
             db,
             registry,
             vm=vm,
             name="agent",
             template=ResolvedAgentTemplate("default", env=_env(USER="agent"), harness_integrations=selected),
+            vm_env=parent.env,
         )
     )
     project = harness_inputs(
-        prepare_workspace_setup(
+        prepare_workspace(
             db,
             registry,
             vm=vm,
             name="project",
             template=ResolvedTemplate("default", env=_env(PROJECT="project"), harness_integrations=selected),
+            vm_env=parent.env,
         )
     )
     assert agent.target.vm == parent.env and agent.target.agent == _env(USER="agent")
@@ -136,7 +136,7 @@ def test_component_inputs_keep_only_ancestors_and_retirement(db, registry, vm, m
         ),
         operation="agent-create",
     )
-    retired = prepare_agent_setup(db, registry, vm=vm, name="agent", template=ResolvedAgentTemplate("default"))
+    retired = prepare_agent(db, registry, vm=vm, name="agent", template=ResolvedAgentTemplate("default"))
     assert harness_inputs(retired).activations == {}
 
 
@@ -199,7 +199,7 @@ def test_fresh_owner_buffers_setup_until_atomic_row_commit(
         name,
         kind,
         {"shell": CapabilityConfig.model_validate({})},
-        authored_target(
+        SecretTarget(
             vm=_env(VM="parent"), agent=env if kind == "agent" else None, workspace=env if kind == "workspace" else None
         ),
     )
@@ -249,6 +249,7 @@ def test_fresh_owner_buffers_setup_until_atomic_row_commit(
                 setup_plan=harness_plan(inputs),
                 setup_values={"setup-token": "private-value"},
                 declared_files=no_files("agent"),
+                env=ScopeTable({}),
                 held=held,
             )
         else:
@@ -263,6 +264,7 @@ def test_fresh_owner_buffers_setup_until_atomic_row_commit(
                 setup_plan=harness_plan(inputs),
                 setup_values={"setup-token": "private-value"},
                 declared_files=no_files("workspace"),
+                env=ScopeTable({}),
                 held=held,
             )
 
@@ -343,6 +345,7 @@ def test_failed_exclusive_creation_never_arms_realizer_rollback(db, registry, vm
             credential_requests=(),
             setup_values={},
             declared_files=no_files("agent"),
+            env=ScopeTable({}),
             held=held,
         )
     native.removed_agent.assert_not_called()
@@ -396,7 +399,7 @@ def test_config_secret_registration_and_delivery_share_actual_owner(db, vm, nati
             "a",
             "agent",
             {Harness.name: CapabilityConfig.model_validate({"token": "config-secret"})},
-            authored_target(vm={}, agent=_env(ENV_TOKEN={"secret": "env-secret"})),
+            SecretTarget(vm={}, agent=_env(ENV_TOKEN={"secret": "env-secret"})),
         )
         resolver = Resolver(MagicMock(), registry, interaction=TtyInteractionPolicy.REFUSE)
         try:
@@ -430,7 +433,7 @@ def test_config_secret_registration_and_delivery_share_actual_owner(db, vm, nati
 
 def test_applied_state_appearing_after_empty_preparation_refuses_before_core(db, registry, vm, native, monkeypatch):
     template = ResolvedAgentTemplate("default")
-    prepared = prepare_agent_setup(db, registry, vm=vm, name="a", template=template)
+    prepared = prepare_agent(db, registry, vm=vm, name="a", template=template)
     assert prepared is None
     later = NativeSetupState(
         records=(SetupRecord(component="agent", integration="shell", destination_id="a" * 64, declaration={}),)
@@ -451,6 +454,7 @@ def test_applied_state_appearing_after_empty_preparation_refuses_before_core(db,
             setup_plan=prepared,
             setup_values={},
             declared_files=no_files("agent"),
+            env=ScopeTable({}),
             held=held,
         )
     exclusive.assert_not_called()
@@ -573,7 +577,7 @@ def test_setup_identity_filter_precedes_validation_resolution_and_rendering(
     from agentworks.secrets.resolver import Resolver
 
     scope = {key: entry, "CONFIG": EnvEntry("${agw:user_home_dir}/config")}
-    target = authored_target(
+    target = SecretTarget(
         vm=scope if component == "vm" else {},
         admin=scope if component == "admin" else None,
         agent=scope if component == "agent" else None,
@@ -599,7 +603,7 @@ def test_setup_identity_filter_precedes_validation_resolution_and_rendering(
     resolver.register(inputs.secret_declarations(registry))
     resolver.resolve()
     assert resolver.values == {}
-    assert inputs.environment(resolver.values, context, EmittedEnv()) == {
+    assert inputs.environment(resolver.values, context, {}) == {
         "CONFIG": "/home/admin/config",
         **agentworks_identity_env(context),
     }
@@ -622,15 +626,15 @@ def test_setup_projection_preserves_winning_plaintext_and_validation():
     from agentworks.interpolation import runtime_values
 
     context = ResourceContext(vm_name="box", platform="lima", site="local", user="admin")
-    target = authored_target(vm={"CONFIG": EnvEntry("${agw:session_name}")})
+    target = SecretTarget(vm={"CONFIG": EnvEntry("${agw:session_name}")})
     inputs = SetupInputs("vm", "box", "vm", {}, target)
     with pytest.raises(ValidationError):
         inputs.environment_target.validate_context(runtime_values(context))
     with pytest.raises(ValidationError):
-        inputs.environment({}, context, EmittedEnv())
-    inputs = SetupInputs("vm", "box", "vm", {}, authored_target(vm=target.vm, admin={"CONFIG": EnvEntry("winner")}))
+        inputs.environment({}, context, {})
+    inputs = SetupInputs("vm", "box", "vm", {}, SecretTarget(vm=target.vm, admin={"CONFIG": EnvEntry("winner")}))
     inputs.environment_target.validate_context(runtime_values(context))
-    assert inputs.environment({}, context, EmittedEnv())["CONFIG"] == "winner"
+    assert inputs.environment({}, context, {})["CONFIG"] == "winner"
 
 
 def test_lifecycle_early_validation_uses_setup_identity_policy(db, registry, vm, monkeypatch):
@@ -638,24 +642,25 @@ def test_lifecycle_early_validation_uses_setup_identity_policy(db, registry, vm,
     parent = resolve_vm({})
     parent.env = {"AGENTWORKS_VM": EnvEntry("${agw:session_name}")}
     parent.harness_integrations = selected
-    monkeypatch.setattr("agentworks.vms.templates.resolve_live_template", lambda *args: parent)
     user_env = {"AGENTWORKS_CUSTOM": EnvEntry({"secret": "ignored"})}
     system_plan, admin_plan = prepare_vm_setup(
         db, registry, name=vm.name, template=parent, admin=AdminConfig(env=user_env, harness_integrations=selected)
     )
-    agent_plan = prepare_agent_setup(
+    agent_plan = prepare_agent(
         db,
         registry,
         vm=vm,
         name="agent",
         template=ResolvedAgentTemplate("default", env=user_env, harness_integrations=selected),
+        vm_env=parent.env,
     )
-    project_plan = prepare_workspace_setup(
+    project_plan = prepare_workspace(
         db,
         registry,
         vm=vm,
         name="project",
         template=ResolvedTemplate("default", env=user_env, harness_integrations=selected),
+        vm_env=parent.env,
         root="/work/project",
     )
     system, admin, agent, project = map(harness_inputs, (system_plan, admin_plan, agent_plan, project_plan))

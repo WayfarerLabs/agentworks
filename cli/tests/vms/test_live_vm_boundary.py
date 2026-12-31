@@ -18,11 +18,11 @@ from typing import TYPE_CHECKING
 
 import pytest
 
+from agentworks.secrets import SecretTarget
 from agentworks.secrets.policy import TtyInteractionPolicy
 from agentworks.vms import manager as vm_manager
 from tests.conftest import ManifestDoc, fake_installed_programs
 from tests.orchestrated_fixtures import PLUGINS_ENABLED, proxmox_site, write_operator_config
-from tests.secret_target_support import authored_target
 
 if TYPE_CHECKING:
     from collections.abc import Sequence
@@ -192,7 +192,7 @@ def test_env_targets_join_the_site_secret_pass(
         manifests=[proxmox_site(), ManifestDoc("secret", "api-key", description="workload key")],
     )
     registry = build_registry(config)
-    target = authored_target(
+    target = SecretTarget(
         vm={"API_KEY": EnvEntry({"secret": "api-key"})},
         label="test-shell",
     )

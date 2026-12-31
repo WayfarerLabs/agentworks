@@ -110,13 +110,17 @@ def prepare(
         authorized = operation == "restart" and observations.get(target.name) is SessionStatus.RUNNING
         targets[index] = replace(target, running_authorized=authorized)
         if launching and target.blocked is None:
+            status = observations.get(target.name, SessionStatus.UNKNOWN)
             sessions.validate_session_observed_policy(
                 target.session,
-                observations.get(target.name, SessionStatus.UNKNOWN),
+                status,
                 replace_running=operation == "restart",
                 force=force,
                 intent=intent,
                 running_restart_authorized=authorized,
+            )
+            sessions.require_launch_emission_readable(
+                db, target.session, target.vm, status, replace_running=operation == "restart"
             )
     confirm()
     desired = DesiredRuntimeState.RUNNING if launching else DesiredRuntimeState.STOPPED

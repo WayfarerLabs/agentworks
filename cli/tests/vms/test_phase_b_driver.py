@@ -60,8 +60,8 @@ if TYPE_CHECKING:
     from collections.abc import Callable, Mapping
     from pathlib import Path
 
+    from agentworks.applied_set import ProvisionedScope
     from agentworks.db import Database
-    from agentworks.declared_files.record import FilesComponent
     from agentworks.execution.requests import RunRequest
     from tests.conftest import CapturedOutput
     from tests.vm_access_support import Call
@@ -587,7 +587,7 @@ VM_FILE = "/etc/tool/config"
 ADMIN_FILE = f"{HOME}/.config/tool/settings"
 
 
-def _declared(component: FilesComponent, key: str) -> PreparedFiles:
+def _declared(component: ProvisionedScope, key: str) -> PreparedFiles:
     return PreparedFiles(plan(component, {key: {"text": "x\n"}}), {})
 
 

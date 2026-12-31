@@ -28,7 +28,7 @@ from agentworks.capabilities.feature.setup import (
 from agentworks.errors import AgentworksError, ConfigError, StateError
 from agentworks.feature_setup.emission import accepted_emission
 from agentworks.feature_setup.inputs import applied_config
-from agentworks.feature_setup.model import EMITTED_SCOPE, FeatureRecord, FeatureSetupState
+from agentworks.feature_setup.model import FeatureRecord, FeatureSetupState
 from agentworks.feature_setup.private_files import private_files_on_vm
 from agentworks.feature_setup.state import read_feature_setup, write_feature_setup
 from agentworks.owner_setup.outcomes import (
@@ -45,10 +45,11 @@ if TYPE_CHECKING:
     from pydantic import BaseModel
 
     from agentworks.db import Database
+    from agentworks.env.entry import EmittedValue
     from agentworks.env.identity import ResourceContext
-    from agentworks.env.merge import EmittedEnv, EmittedValue
     from agentworks.execution.files import Files
     from agentworks.feature_setup.inputs import FeatureInputs
+    from agentworks.feature_setup.model import EmittedByComponent
     from agentworks.native_locks import LockRequest, NativeLockSet
     from agentworks.resources.registry import Registry
 
@@ -76,7 +77,7 @@ def run_feature_setup(
     admin_files: Files,
     values: Mapping[str, str],
     context: ResourceContext,
-    ancestors: EmittedEnv,
+    ancestors: EmittedByComponent,
     operation: str,
     failures: list[SetupFailure],
     buffered: bool = False,
@@ -193,8 +194,7 @@ def run_feature_setup(
     def environment(earlier: tuple[str, ...]) -> dict[str, str]:
         """The scope env for an entry that runs after ``earlier``, the desired features declared before it."""
         own = {key: value for item in earlier for key, value in mine[item].emitted_env.items()}
-        emitted = ancestors.with_scope(EMITTED_SCOPE[inputs.component], own, owner=(inputs.kind, inputs.name))
-        return inputs.environment(values, context, emitted)
+        return inputs.environment(values, context, {**ancestors, inputs.component: own})
 
     try:
         for position, (name, feature) in enumerate(bound.items()):

@@ -222,14 +222,7 @@ def compare_vm_ssh_identity(
     except SSHIdentityReadError as error:
         raise _configured_identity_error(error, private_key_path) from error
 
-    record = next(
-        (
-            item
-            for item in db.instance_state.get_applied_slices("vm", vm_name)
-            if item.key is AppliedStateKey.SSH_IDENTITY
-        ),
-        None,
-    )
+    record = db.instance_state.get_applied_slice("vm", vm_name, AppliedStateKey.SSH_IDENTITY)
     applied = None if record is None else decode_ssh_identity(record)
     return compare_vm_ssh_identity_evidence(vm_name, current, applied)
 

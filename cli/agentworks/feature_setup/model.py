@@ -8,21 +8,16 @@ from pydantic import Field, JsonValue, field_validator, model_validator
 
 from agentworks.artifacts.declarations import ArtifactName
 from agentworks.capabilities.feature.base import PRIVATE_FIELDS
-from agentworks.env.entry import EnvVarName, SecretEnvEntry
+from agentworks.env.entry import EmittedValue, EnvVarName
 from agentworks.schema import AgwModel
 
 if TYPE_CHECKING:
-    from agentworks.env.merge import EmittedScope, EmittedValue
+    from collections.abc import Mapping
 
 type FeatureComponent = Literal["vm", "admin", "agent", "workspace"]
 
-EMITTED_SCOPE: dict[FeatureComponent, EmittedScope] = {
-    "vm": "vm",
-    "admin": "user",
-    "agent": "user",
-    "workspace": "workspace",
-}
-"""The env layer each component's features emit into."""
+type EmittedByComponent = Mapping[FeatureComponent, Mapping[str, EmittedValue]]
+"""What features emitted, under the component whose features they are."""
 
 _Text = Annotated[str, Field(min_length=1)]
 
@@ -50,7 +45,7 @@ class FeatureRecord(AgwModel):
     # The env the facet returned when it last succeeded, which its scope composes below
     # authored env. An entry is a literal or the name of a secret, never a secret's value.
     # A failed attempt keeps what its activation still accounts for; retirement clears it.
-    emitted_env: dict[EnvVarName, str | SecretEnvEntry] = Field(default_factory=dict)
+    emitted_env: dict[EnvVarName, EmittedValue] = Field(default_factory=dict)
     # The hints the facet returned when it last succeeded, by artifact name, which join the
     # owner's captured artifact inputs. They have the emitted env's lifetime.
     emitted_hints: dict[ArtifactName, str] = Field(default_factory=dict)
