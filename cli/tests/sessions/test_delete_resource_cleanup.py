@@ -29,15 +29,18 @@ import pytest
 
 from agentworks.agents.manager import agent_has_grants, agent_has_sessions, agent_is_unused
 from agentworks.db import PID_STOPPED, Database, SessionMode, SessionRow, SessionStatus
-from agentworks.errors import ConnectivityError
+from agentworks.errors import ConnectivityError, ExternalError, StateConflictError
 from agentworks.output import Role
 from agentworks.secrets.policy import TtyInteractionPolicy
+from agentworks.secrets.redaction import remember_resolved, remembering_resolved_secrets
+from agentworks.sessions._resource_cleanup import cleanup_now_empty_resource
 from agentworks.sessions.manager._delete import (
     _cleanup_now_empty_agent,
     _cleanup_now_empty_workspace,
 )
 from agentworks.workspaces.manager import workspace_external_explicit_granters, workspace_has_sessions
 from tests._consoles_support import _seed_sessions, _seed_vm, _stub_build_registry, _StubConfig  # noqa: F401
+from tests.secret_support import FAILURE, SECRET
 from tests.vm_access_support import install_access_recorder
 
 if TYPE_CHECKING:
@@ -886,3 +889,25 @@ def test_non_interactive_without_yes_reports_and_never_prompts_or_deletes(
     warnings = "\n".join(captured_output.warnings)
     assert "ws-False" in warnings and "ws-True" in warnings
     assert "delete it with" in warnings
+
+
+@pytest.mark.parametrize("error", [ExternalError(FAILURE), StateConflictError(FAILURE)], ids=("failed", "kept"))
+def test_a_failed_cleanup_is_reported_without_the_secret(captured_output: CapturedOutput, error: Exception) -> None:
+    def delete() -> None:
+        raise error
+
+    with remembering_resolved_secrets():
+        remember_resolved(SECRET)
+        cleanup_now_empty_resource(
+            kind="workspace",
+            name="w1",
+            created=True,
+            delete=delete,
+            manual_command="agw workspace delete w1",
+            yes=True,
+            empty_clause="now has no sessions",
+            report_clause="now has no sessions",
+        )
+
+    shown = repr(captured_output.lines)
+    assert "failure-sentinel" in shown and SECRET not in shown

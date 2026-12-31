@@ -165,7 +165,7 @@ def test_agent_create_realizes_the_agent_at_the_address_the_gate_admitted(
     _readdressed_while_the_gate_probes(db, monkeypatch)
     reached = _record_vm(monkeypatch, "agentworks.agents.realize.realize_agent")
 
-    with pytest.raises(ExternalError, match="_Stop"):
+    with pytest.raises(_Stop):
         agent_manager.create_agent(db, make_config(), name="a1", vm_name="box", interaction=TtyInteractionPolicy.REFUSE)
 
     assert reached == [NEW_ADDRESS]
@@ -182,9 +182,11 @@ def test_agent_reinit_sets_the_agent_up_at_the_address_the_gate_admitted(
     _readdressed_while_the_gate_probes(db, monkeypatch)
     reached = _record_vm(monkeypatch, "agentworks.agents.initializer.create_agent_on_vm")
 
-    with pytest.raises(ExternalError, match="_Stop"):
+    # Reinit reports a non-agentworks failure of its setup as an ExternalError.
+    with pytest.raises(ExternalError) as stopped:
         agent_manager.reinit_agent(db, make_config(), name="a1", interaction=TtyInteractionPolicy.REFUSE)
 
+    assert isinstance(stopped.value.__cause__, _Stop)
     assert reached == [NEW_ADDRESS]
 
 
@@ -198,7 +200,7 @@ def test_workspace_create_realizes_the_workspace_at_the_address_the_gate_admitte
     _readdressed_while_the_gate_probes(db, monkeypatch)
     reached = _record_vm(monkeypatch, "agentworks.workspaces.realize.realize_workspace")
 
-    with pytest.raises(ExternalError, match="_Stop"):
+    with pytest.raises(_Stop):
         workspace_manager.create_workspace(
             db, make_config(), name="ws2", vm_name="box", interaction=TtyInteractionPolicy.REFUSE
         )

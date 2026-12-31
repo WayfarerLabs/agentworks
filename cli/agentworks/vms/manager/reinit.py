@@ -22,7 +22,7 @@ from agentworks.db import SYSTEM_SLUG_KEY, InitStatus, ProvisioningStatus
 from agentworks.errors import StateError
 from agentworks.execution.access import Admin, Agent
 from agentworks.linux_users import managed_home
-from agentworks.owner_setup.outcomes import SetupFailure, raise_setup_failures, redacted_errors
+from agentworks.owner_setup.outcomes import SetupFailure, raise_setup_failures
 from agentworks.recheck import require_unchanged, stored_env, vm_fields
 from agentworks.vms import contract
 
@@ -359,7 +359,6 @@ def reinit_vm(
 
             with output.section("Resolving Secrets"):
                 resolver.resolve()
-            locked.enter_context(redacted_errors(resolver.values.values(), entity_kind="vm"))
 
             # Every prompt is answered: the vm exclusive is held from here to the
             # end, and what the declarations were resolved from is read again.

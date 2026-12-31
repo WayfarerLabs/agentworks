@@ -16,7 +16,7 @@ from agentworks.execution.requests import Command
 from agentworks.execution.results import Result, Unknown, UnknownReason
 from agentworks.secrets.policy import TtyInteractionPolicy
 from agentworks.workspaces import manager as workspace_manager
-from tests.secret_support import FAILURE, SECRET, assert_hidden, resolve_secret
+from tests.secret_support import FAILURE, SECRET, assert_log_hides_secret, resolve_secret
 from tests.workspaces._lifecycle_support import (
     FailingGuest,
     Guest,
@@ -79,7 +79,7 @@ def test_a_failed_rehome_names_its_log_and_where_the_workspace_now_is(
     assert "workspace-rehome" in caught.value.hint and "/srv/ws1" in caught.value.hint
 
 
-def test_a_failed_rehome_shows_no_secret_it_resolved(
+def test_a_failed_rehome_logs_no_secret_it_resolved(
     db: Database,
     make_config,
     monkeypatch: pytest.MonkeyPatch,  # noqa: ANN001
@@ -95,12 +95,12 @@ def test_a_failed_rehome_shows_no_secret_it_resolved(
 
     monkeypatch.setattr("agentworks.workspaces.acls.apply_workspace_acls", fail)
 
-    with pytest.raises(ExternalError) as caught:
+    with pytest.raises(ExternalError):
         workspace_manager.rehome_workspace(
             db, make_config(), "ws1", target_path="/dst/ws1", yes=True, interaction=TtyInteractionPolicy.REFUSE
         )
 
-    assert_hidden(caught.value, "box", "workspace-rehome")
+    assert_log_hides_secret("box", "workspace-rehome")
     assert SECRET not in repr(captured_output.lines)
 
 

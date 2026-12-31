@@ -9,14 +9,12 @@ imperative ``vms.manager.ensure_active`` / ``keep_active`` pair carried.
 from __future__ import annotations
 
 import contextlib
-import traceback
 from typing import TYPE_CHECKING
 
 import pytest
 
-from agentworks.errors import ExternalError, StateError
+from agentworks.errors import StateError
 from agentworks.orchestration.activation import activation_gate, ensure_active
-from tests.secret_support import SECRET
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Iterator
@@ -127,19 +125,6 @@ def test_operator_stopped_refusal_propagates_from_the_node() -> None:
         ensure_active(target, _resolver({}, []))
     assert exc_info.value.hint == "start it with: agw vm start box"
     assert "start" not in target.events
-
-
-@pytest.mark.parametrize("step", ["observed_stopped", "auto_start"])
-def test_a_failed_power_op_shows_no_gate_secret(monkeypatch: pytest.MonkeyPatch, step: str) -> None:
-    target = _Target(stopped=True, refs=("proxmox-token",))
-
-    def fail(gate_secrets: SecretReader) -> None:
-        raise RuntimeError(f"failure-sentinel {gate_secrets.get('proxmox-token')}")
-
-    monkeypatch.setattr(target, step, fail)
-    with pytest.raises(ExternalError, match="failure-sentinel") as caught:
-        ensure_active(target, _resolver({"proxmox-token": SECRET}, []))
-    assert SECRET not in "".join(traceback.format_exception(caught.value))
 
 
 def test_gate_span_opens_after_convergence_and_closes_on_success() -> None:

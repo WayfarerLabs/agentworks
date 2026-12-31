@@ -10,7 +10,6 @@ surfaces the imperative oracle tests use.
 from __future__ import annotations
 
 import contextlib
-import traceback
 from types import SimpleNamespace
 from typing import TYPE_CHECKING, Any, cast
 from unittest.mock import MagicMock
@@ -24,7 +23,6 @@ from agentworks.db import DesiredRuntimeState as Target
 from agentworks.db import VersionedPayload, VMStatus
 from agentworks.debian import DebianRelease
 from agentworks.errors import (
-    AgentworksError,
     ConfigError,
     ExternalError,
     ProvisioningError,
@@ -51,7 +49,7 @@ from tests.conftest import (
     write_manifests,
 )
 from tests.orchestrated_fixtures import proxmox_site
-from tests.secret_support import FAILURE, SECRET, assert_hidden, resolve_secret
+from tests.secret_support import FAILURE, SECRET, assert_log_hides_secret, resolve_secret
 from tests.ssh_fixtures import write_test_ssh_keypair
 from tests.vm_access_support import AccessRecorder, Admin, install_access_recorder
 
@@ -569,88 +567,28 @@ def test_create_rollback_on_user_abort_unwinds_the_row(
     assert db.get_vm("avm") is None
 
 
-@pytest.mark.parametrize(
-    "stage",
-    ["runup", "log", "create", "typed", "retained", "metadata", "phase-a", "phase-b"],
-)
-def test_a_failed_create_shows_no_secret_it_resolved(
-    make_config,
-    db: Database,
-    monkeypatch: pytest.MonkeyPatch,
-    captured_output,
-    tmp_path: Path,
-    stage: str,
+@pytest.mark.parametrize("step", ["bootstrap_vm", "run_initialization"])
+def test_a_failed_phase_names_its_log_which_holds_no_secret(
+    make_config, db: Database, monkeypatch: pytest.MonkeyPatch, captured_output, tmp_path: Path, step: str
 ) -> None:
-    """Wherever create fails, its error quotes the failure without the secret and keeps no raw cause."""
-    from agentworks.capabilities.vm_platform.base import RetainedProvisioningError
     from agentworks.capabilities.vm_platform.lima import LimaPlatform
-    from agentworks.db import Database as _Db
 
     resolve_secret(monkeypatch, tmp_path / "logs")
-    said = f"{stage}-sentinel {SECRET}"
-    failure = {
-        "typed": StateError(said, hint=said),
-        "retained": RetainedProvisioningError(
-            said, platform_metadata={"instance_name": "svm"}, entity_name="svm", hint=said
-        ),
-    }.get(stage, RuntimeError(said))
-
-    def fail(*args: object, **kwargs: object) -> None:
-        raise failure from ValueError(said)
-
     created = ProvisionResult(tailnet_address="100.64.0.9", platform_metadata={"instance_name": "svm"})
-    monkeypatch.setattr(LimaPlatform, "create", lambda *args, **kwargs: created)
-    target, name = {
-        "runup": (LimaPlatform, "runup"),
-        "log": (oplog, "OperationLogFile"),
-        "metadata": (_Db, "update_vm_platform_metadata"),
-        "phase-a": (vm_manager, "bootstrap_vm"),
-        "phase-b": (vm_manager, "run_initialization"),
-    }.get(stage, (LimaPlatform, "create"))
-    if stage == "phase-b":
-        monkeypatch.setattr(vm_manager, "bootstrap_vm", lambda *args, **kwargs: (None, "/home/x", None))
-    monkeypatch.setattr(target, name, fail)
-
-    with pytest.raises(AgentworksError) as caught:
-        vm_manager.create_vm(db, make_config(), name="svm", interaction=TtyInteractionPolicy.REFUSE)
-
-    shown = "".join(traceback.format_exception(caught.value)) + str(caught.value.hint) + repr(captured_output.lines)
-    assert f"{stage}-sentinel" in str(caught.value)
-    assert SECRET not in shown
-    # The CLI records a traceback for every failure but a typed refusal.
-    assert isinstance(caught.value, ExternalError) is (stage != "typed")
-    logs = oplog.vm_logs("svm", stem="vm-create")
-    assert len(logs) == (stage not in ("runup", "log"))
-    for log in logs:
-        assert f"{stage}-sentinel" in log.read_text() and SECRET not in log.read_text()
-
-
-@pytest.mark.parametrize("phase", ["create", "phase-a", "phase-b"])
-def test_a_long_create_failure_still_names_its_log(
-    make_config, db: Database, monkeypatch: pytest.MonkeyPatch, captured_output, tmp_path: Path, phase: str
-) -> None:
-    from agentworks.capabilities.vm_platform.lima import LimaPlatform
-
-    monkeypatch.setattr(oplog, "LOG_DIR", tmp_path / "logs")
-    created = ProvisionResult(tailnet_address="100.64.0.9", platform_metadata={"instance_name": "lvm"})
     monkeypatch.setattr(LimaPlatform, "create", lambda *args, **kwargs: created)
     monkeypatch.setattr(vm_manager, "bootstrap_vm", lambda *args, **kwargs: (None, "/home/x", None))
 
     def fail(*args: object, **kwargs: object) -> None:
-        raise RuntimeError("much to say " * 1000)
+        raise RuntimeError(FAILURE)
 
-    target, name = {
-        "create": (LimaPlatform, "create"),
-        "phase-a": (vm_manager, "bootstrap_vm"),
-        "phase-b": (vm_manager, "run_initialization"),
-    }[phase]
-    monkeypatch.setattr(target, name, fail)
-
+    monkeypatch.setattr(vm_manager, step, fail)
     with pytest.raises(ExternalError) as caught:
-        vm_manager.create_vm(db, make_config(), name="lvm", interaction=TtyInteractionPolicy.REFUSE)
+        vm_manager.create_vm(db, make_config(), name="svm", interaction=TtyInteractionPolicy.REFUSE)
 
-    (log,) = oplog.vm_logs("lvm", stem="vm-create")
+    (log,) = oplog.vm_logs("svm", stem="vm-create")
     assert log.name in str(caught.value)
+    assert_log_hides_secret("svm", "vm-create")
+    assert SECRET not in repr(captured_output.lines)
 
 
 def test_create_rollback_failure_warns_and_never_masks(
@@ -1227,7 +1165,7 @@ def test_reinit_runs_initialization_through_the_gate(
     assert any(role is Role.RESULT and level == 0 and "rvm" in text for role, level, text in captured_output.lines)
 
 
-def test_a_failed_reinit_shows_no_secret_it_resolved(
+def test_a_failed_reinit_logs_no_secret_it_resolved(
     make_config,
     db: Database,
     monkeypatch: pytest.MonkeyPatch,
@@ -1245,10 +1183,10 @@ def test_a_failed_reinit_shows_no_secret_it_resolved(
 
     monkeypatch.setattr(vm_manager, "run_initialization", fail)
 
-    with pytest.raises(ExternalError) as caught:
+    with pytest.raises(RuntimeError):
         vm_manager.reinit_vm(db, make_config(), "rvm", interaction=TtyInteractionPolicy.REFUSE)
 
-    assert_hidden(caught.value, "rvm", "vm-reinit")
+    assert_log_hides_secret("rvm", "vm-reinit")
     assert SECRET not in repr(captured_output.lines)
 
 

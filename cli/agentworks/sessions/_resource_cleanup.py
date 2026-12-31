@@ -20,8 +20,7 @@ console ``remove-sessions`` empty-console offer is the intended next consumer
 and should call it as-is with ``created=False`` (a console is never
 session-created, so it never auto-deletes under ``--yes``).
 
-The module imports only :mod:`agentworks.output` and
-:mod:`agentworks.errors`, so both ``sessions.manager`` and
+The module imports no session code, so both ``sessions.manager`` and
 ``sessions.multi_console`` can import it without an import cycle.
 """
 
@@ -31,6 +30,7 @@ from typing import TYPE_CHECKING
 
 from agentworks import output
 from agentworks.errors import AgentworksError, StateConflictError, UserAbort
+from agentworks.secrets.redaction import redact_resolved
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -87,9 +87,11 @@ def cleanup_now_empty_resource(
             raise
         except StateConflictError as exc:
             # The delete refused because what cleanup chose changed, so it stays.
-            output.info(f"{noun} '{name}' was kept: it changed since cleanup chose it ({exc}).")
+            output.info(f"{noun} '{name}' was kept: it changed since cleanup chose it ({redact_resolved(str(exc))}).")
         except AgentworksError as exc:
-            output.warn(f"Could not delete empty {kind} '{name}': {exc}. Remove it with '{manual_command}'.")
+            # The CLI redacts only the errors that reach it, and this one stops here.
+            reason = redact_resolved(str(exc))
+            output.warn(f"Could not delete empty {kind} '{name}': {reason}. Remove it with '{manual_command}'.")
 
     # The offer only fires when a prompt can actually be answered: without a
     # TTY (and without --yes) confirm() would EOF into UserAbort AFTER the

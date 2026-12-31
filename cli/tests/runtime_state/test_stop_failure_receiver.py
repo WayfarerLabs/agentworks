@@ -80,7 +80,7 @@ def test_failure_receiver_error_drains_and_propagates_without_replaying_known_fa
         manager.stop_all_sessions(db, make_config(), jobs=2, yes=True, interaction=REFUSE)
 
     outcomes = {row.name: row for row in rendered}
-    reason = "native teardown failed" if failure_stage == "native" else "stopped persistence failed"
+    reason = "native teardown failed" if failure_stage == "native" else "DatabaseError: stopped persistence failed"
     assert failure_receipts == [reason]
     assert outcomes["bad"].status == "failed"
     assert outcomes["bad"].reason is not None and reason in outcomes["bad"].reason

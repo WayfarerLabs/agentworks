@@ -16,7 +16,6 @@ from agentworks.errors import (
 )
 from agentworks.execution.files import guest_path
 from agentworks.execution.requests import Command
-from agentworks.owner_setup.outcomes import redacted_errors
 from agentworks.path_predicates import conflicts
 from agentworks.path_rendering import format_host_path
 from agentworks.recheck import require_unchanged, require_vm_unchanged, workspace_fields
@@ -253,11 +252,9 @@ def _rehome_vm(
                 raise UserAbort("rehome cancelled")
 
         # The log closes exactly once, however the move ends.
-        secrets = tuple(resolver.values.values())
         with (
-            redacted_errors(secrets, entity_kind="workspace"),
             vm_node.locked(request),
-            operation_log(vm.name, "workspace-rehome", redactions=secrets) as log,
+            operation_log(vm.name, "workspace-rehome", redactions=tuple(resolver.values.values())) as log,
         ):
             current_vm = require_vm_unchanged(db, vm)
             require_unchanged("workspace", ws_name, workspace_fields(ws), workspace_fields(db.get_workspace(ws_name)))

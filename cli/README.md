@@ -171,14 +171,14 @@ library failures) also get a clean single-line message, plus the full traceback 
 `~/.config/agentworks/logs/error.log` for debugging. Pass `--debug` (or set `AGW_DEBUG=1`) to print
 the traceback to stderr instead. Every secret the command resolved is redacted from the error, its
 hints and that traceback, in the forms and within the limits that
-[the secrets README](agentworks/secrets/README.md#value-handling) lists. When a command fails while
-creating or reinitializing a VM, agent, session or workspace, or while moving a workspace with
-`workspace rehome`, the traceback can also leave out an underlying exception that is not one of
-Agentworks' own, usually with a note of its type. A session that fails to launch under
-`session start` or `session restart` writes no traceback to either place; its operation log records
-what ran. Debug mode also restores the Azure VM provider's credential-chain log lines, which are
-otherwise suppressed so a credential failure renders once as the typed error. Key Vault lookup
-diagnostics stay suppressed even in debug mode to keep provider values private.
+[the secrets README](agentworks/secrets/README.md#value-handling) lists. For some failures, such as
+`session create` failing to make its workspace, agent or session, the traceback also leaves out an
+underlying exception that is not one of Agentworks' own, usually with a note of its type. A session
+that fails to launch under `session start` or `session restart` writes no traceback to either place;
+its operation log records what ran. Debug mode also restores the Azure VM provider's
+credential-chain log lines, which are otherwise suppressed so a credential failure renders once as
+the typed error. Key Vault lookup diagnostics stay suppressed even in debug mode to keep provider
+values private.
 
 On an interactive terminal, output is colorized by role: a yellow `Warning:` prefix, a red `Error:`
 prefix, bold section headers, a dim-green result line (the closing "VM deleted", "rekeyed", etc.),

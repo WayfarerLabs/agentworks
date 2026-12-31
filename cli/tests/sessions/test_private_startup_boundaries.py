@@ -192,7 +192,7 @@ def test_recovery_rechecks_identity_after_secret_resolution(tmp_path, monkeypatc
 
 
 @pytest.mark.parametrize("offset", [480, 485, 490])
-def test_multiline_ansi_secret_is_redacted_whole_before_caps_and_outer_handler(offset):
+def test_session_create_redacts_a_multiline_ansi_secret_whole_before_capping(offset):
     marker = uuid4().hex
     secret = "FIRST-" + marker + "\nSECOND-" + marker
     rendered = secret[:15] + "\x1b[31m" + secret[15:]
@@ -211,7 +211,7 @@ def test_multiline_ansi_secret_is_redacted_whole_before_caps_and_outer_handler(o
 
 
 @pytest.mark.parametrize(("error_type", "leaves_as"), [(RuntimeError, ExternalError), (StateError, StateError)])
-def test_an_error_of_any_type_leaves_a_launch_without_its_secrets(error_type, leaves_as):
+def test_an_error_of_any_type_leaves_session_create_without_its_secrets(error_type, leaves_as):
     secret = "launch-" + uuid4().hex
 
     def integration_start() -> None:

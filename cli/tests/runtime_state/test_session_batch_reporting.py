@@ -436,3 +436,25 @@ def test_only_the_sessions_that_failed_or_warned_are_summarized_as_such(
         ("session:fine", output.Role.RESULT),
         ("session:warns", output.Role.WARNING),
     ]
+
+
+@pytest.mark.parametrize("error", [KeyError("missing"), TimeoutError()], ids=("bare", "empty"))
+@pytest.mark.parametrize("pooled", [False, True], ids=("one", "pooled"))
+def test_an_unexpected_start_failure_names_its_type(
+    db, make_config, runtime, monkeypatch, captured_output, error, pooled
+):
+    seed_vm(db, "box")
+    for name in ("one", "two"):
+        seed_session(db, name, "box")
+
+    def fail(*args, **kwargs):
+        raise error
+
+    monkeypatch.setattr(manager, "execute_session_start", fail)
+    with pytest.raises(StateError):
+        if pooled:
+            manager.start_sessions(db, make_config(), names=["one", "two"], jobs=2, yes=True, interaction=REFUSE)
+        else:
+            manager.start_session(db, make_config(), name="one", interaction=REFUSE)
+
+    assert type(error).__name__ in repr(captured_output.lines)

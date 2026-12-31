@@ -9,7 +9,7 @@ from agentworks.agents.manager import delete_agent
 from agentworks.capabilities.harness_integration.kinds import HarnessIntegrationEntry
 from agentworks.capabilities.harness_integration.shell import ShellIntegration
 from agentworks.db import AppliedStateKey, VersionedPayload
-from agentworks.errors import ConnectivityError, ExternalError, StateError
+from agentworks.errors import ConnectivityError, StateError
 from agentworks.execution.errors import ExecutionIncomplete
 from agentworks.execution.results import Result, Unknown, UnknownReason
 from agentworks.harness_setup.model import NativeClaim, NativeSetupState, SetupRecord
@@ -236,7 +236,7 @@ def test_rehome_holds_its_vm_lock_without_interpreting_applied_state(db, deletio
     db.update_vm_init_status("box", InitStatus.COMPLETE)
     monkeypatch.setattr("agentworks.workspaces.manager.rehome.gated_vm_boundary", admitting_boundary)
     monkeypatch.setattr("agentworks.workspaces.manager.rehome._refuse_unusable_paths", probe_paths)
-    with pytest.raises(ExternalError, match="fixture stop"):
+    with pytest.raises(RuntimeError, match="fixture stop"):
         rehome_workspace(
             db,
             deletion.config,

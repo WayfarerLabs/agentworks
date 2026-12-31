@@ -7,9 +7,9 @@ from enum import StrEnum
 from typing import TYPE_CHECKING, Literal
 
 from agentworks import output
-from agentworks.errors import AgentworksError, StateError
+from agentworks.errors import StateError
 from agentworks.intent_restore import restore_command, restore_wording, while_recorded
-from agentworks.owner_setup.outcomes import sanitize_setup_diagnostic
+from agentworks.owner_setup.outcomes import failure_reason, sanitize_setup_diagnostic
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Mapping
@@ -168,8 +168,7 @@ class RuntimeInvocation:
         )
 
     def fail(self, kind: Kind, name: str, error: Exception | str, *, blocked: bool = False) -> None:
-        detail = f"{error} {error.hint}" if isinstance(error, AgentworksError) and error.hint else str(error)
-        reason = sanitize_setup_diagnostic(detail, redactions=self.redactions)[:500]
+        reason = sanitize_setup_diagnostic(failure_reason(error), redactions=self.redactions)[:500]
         self.record(kind, name, outcome=Outcome.BLOCKED if blocked else Outcome.FAILED, reason=reason)
 
     def refuse(self, kind: Kind, name: str, error: Exception) -> None:

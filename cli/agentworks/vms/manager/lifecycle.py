@@ -43,7 +43,7 @@ from agentworks.errors import (
 from agentworks.execution import trust
 from agentworks.execution.errors import TrustMissing, VMNotReady
 from agentworks.naming import validate_vm_name
-from agentworks.owner_setup.outcomes import Redactor, SetupFailure, raise_setup_failures, redacted_errors
+from agentworks.owner_setup.outcomes import Redactor, SetupFailure, raise_setup_failures
 
 if TYPE_CHECKING:
     from typing import NoReturn
@@ -94,7 +94,7 @@ def _raise_init_failure(db: Database, vm_name: str, cause: Exception) -> NoRetur
     ``ProvisioningError`` with delete guidance; otherwise the VM provisioned
     but a later step failed, so it raises an ``ExternalError`` (the VM may
     still be usable, reinit guidance). Both name the most recent ``vm-create``
-    log when one exists, before the cause, which may be cut short. Shared by
+    log when one exists, before the cause, which may be long. Shared by
     Phase A and Phase B so both fail identically.
 
     A cause whose hint names ``agw vm recover`` (python3 missing, no host-key
@@ -399,7 +399,7 @@ def create_vm(
     from agentworks.native_locks.rows import vm_exclusive
 
     setup_failures: list[SetupFailure] = []
-    with redacted_errors(resolver.values.values(), entity_kind="vm"), ExitStack() as init_stack:
+    with ExitStack() as init_stack:
         # First in, so last out: SIGTERM and SIGHUP unwind like Ctrl-C through
         # every interrupt arm below (a cloud's create rolls back its bootstrap
         # allow and its partial VM) and through the stack's own exits.

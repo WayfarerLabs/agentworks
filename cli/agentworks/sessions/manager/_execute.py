@@ -12,7 +12,6 @@ from agentworks.db import PID_STOPPED, SessionMode, SessionStatus
 from agentworks.env.record import write_env
 from agentworks.errors import ExternalError, StateError
 from agentworks.orchestration.secrets import ScopedSecrets
-from agentworks.owner_setup.outcomes import redacted_errors
 from agentworks.sessions.manager._lifecycle import (
     _mark_runtime_unknown,
 )
@@ -43,18 +42,14 @@ def execute_session_start(
     redactions = tuple(dict.fromkeys((*graph_secret_values.values(), *secret_values.values())))
     operation = "restart" if definition.replace_running else "start"
     if logger is not None:
-        with redacted_errors(redactions, entity_kind="session"):
-            return _execute_session_start(
-                prepared,
-                secret_values=secret_values,
-                graph_secret_values=graph_secret_values,
-                logger=logger,
-                operation=operation,
-            )
-    with (
-        redacted_errors(redactions, entity_kind="session"),
-        operation_log(definition.vm.name, f"session-{operation}", redactions=redactions) as logger,
-    ):
+        return _execute_session_start(
+            prepared,
+            secret_values=secret_values,
+            graph_secret_values=graph_secret_values,
+            logger=logger,
+            operation=operation,
+        )
+    with operation_log(definition.vm.name, f"session-{operation}", redactions=redactions) as logger:
         return _execute_session_start(
             prepared,
             secret_values=secret_values,
@@ -72,7 +67,7 @@ def _execute_session_start(
     logger: InitLog,
     operation: str,
 ) -> bool:
-    """The start itself, ``operation`` (``start`` or ``restart``), inside its log and its redaction of launch errors."""
+    """The start itself, ``operation`` (``start`` or ``restart``), inside its log."""
     from agentworks.sessions.tmux import create_session as create_tmux_session
     from agentworks.sessions.tmux import deploy_restricted_config
 

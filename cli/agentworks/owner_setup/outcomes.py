@@ -58,6 +58,19 @@ def sanitize_setup_diagnostic(text: str, *, redactions: Iterable[str] = ()) -> s
     return text
 
 
+def failure_reason(error: BaseException | str) -> str:
+    """What a result line says of ``error``, unsanitized: its message and hint, or its type and message if unexpected.
+
+    A result line is often the only place such an error shows, and its message
+    can be empty or mean nothing without the type, as a ``KeyError``'s does.
+    """
+    if isinstance(error, AgentworksError):
+        return f"{error} {error.hint}" if error.hint else str(error)
+    if isinstance(error, Exception):
+        return f"{type(error).__name__}: {error}" if str(error) else type(error).__name__
+    return str(error)
+
+
 def sanitize_setup_error(error: AgentworksError, *, redactions: Iterable[str] = ()) -> None:
     """Keep the text of ``error`` and its domain causes safe to show, without changing its type or identity."""
     values = tuple(redactions)
@@ -87,7 +100,10 @@ def sanitize_setup_error(error: AgentworksError, *, redactions: Iterable[str] = 
 
 @contextmanager
 def redacted_errors(redactions: Iterable[str], *, entity_kind: str, hint: str | None = None) -> Iterator[None]:
-    """Sanitize an operation's failures before the CLI renders or logs them.
+    """Sanitize an operation's failures when something other than the CLI prints them, such as a command's own warning.
+
+    An error that only reaches the CLI needs none of this: the CLI redacts
+    every error it renders or logs.
 
     An exception that is not an ``AgentworksError``, such as an integration's own
     bug, leaves as an :class:`ExternalError` naming its type: its message,
