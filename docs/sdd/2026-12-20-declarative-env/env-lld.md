@@ -320,12 +320,12 @@ goes on without it, since it only reports: each owner whose setup composes that 
 diagnostic and reads `unavailable`. `admin` and `agent` are exclusive, as `effective_env` requires
 (`env/merge.py:42-43`). The registry is read only by the fallback.
 
-`target` builds the `SecretTarget` from the declared tables. `winners` applies
-`SecretTarget.effective_env`'s identity discard (`secrets/orchestration.py:100-121`) and walks the
-ladder for each key's winning scope. It is the one merge of a launch's scopes: `compose` hands those
-entries to `compose_env`, which takes them already merged, and a session record's `ancestors` and
-`env show`'s rows come from it too. So what a launch gets is what its record says, and
-`compose_env`'s drift check (`env/compose.py:68-74`) keeps holding.
+`target` builds the `SecretTarget` from the declared tables. `winners` takes each key's winning
+scope from `ladder_winners` (`env/merge.py`) and drops the names in `managed_identity_keys`
+(`env/identity.py`), which `SecretTarget.effective_env` drops too. It is the one merge of a launch's
+scopes: `compose` hands those entries to `compose_env`, which takes them already merged, and a
+session record's `ancestors` and `env show`'s rows come from it too. So what a launch gets is what
+its record says, and `compose_env`'s drift check (`env/compose.py:68-74`) keeps holding.
 
 ### What features emitted
 

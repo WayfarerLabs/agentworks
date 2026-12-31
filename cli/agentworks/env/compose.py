@@ -42,7 +42,7 @@ def compose_env(env: Mapping[str, EnvEntry], *, values: Mapping[str, str], ctx: 
 
     ``env`` is the entry that won each variable, once the caller has merged
     the scopes that apply (:meth:`agentworks.env.applied.EnvScopes.winners`,
-    :func:`agentworks.env.merge.effective_env`); an emitted entry is one like
+    :func:`agentworks.env.merge.ladder_winners`); an emitted entry is one like
     any other (``agentworks.env.entry.emitted_entry``). ``values`` are the
     secret values its ``resolve_for_command`` call returned. The result is a
     flat ``dict[str, str]`` ready to hand to the SSH layer via ``env=``.
