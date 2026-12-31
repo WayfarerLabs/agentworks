@@ -19,6 +19,7 @@ if TYPE_CHECKING:
     from agentworks.declared_files.prepare import CapturedSources
     from agentworks.native_locks import LockRequest
     from agentworks.owner_setup.lifecycle import OwnerSetupPlan
+    from agentworks.recheck import LayerInputs
     from agentworks.resources.declaration_inputs import DeclarationInputs
 
     from ._reinit import ReinitSetup
@@ -39,7 +40,7 @@ class AgentTarget:
     request: LockRequest
     declaration: tuple[object, ...]
     template: ResolvedAgentTemplate
-    layers: tuple[object, ...] | None
+    layers: LayerInputs
     plan: OwnerSetupPlan | None
     secret_names: tuple[str, ...]
     captured_files: CapturedSources = field(repr=False)

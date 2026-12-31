@@ -16,15 +16,18 @@ from agentworks.artifacts.state import read_captures
 from agentworks.capabilities.feature import Feature, FeatureEmission
 from agentworks.capabilities.feature.setup import SessionFeatureInvocation
 from agentworks.capabilities.harness_integration import ShellIntegration
-from agentworks.db import Database, InitStatus, SessionMode, SessionStatus
+from agentworks.db import AppliedStateKey, Database, InitStatus, SessionMode, SessionStatus, VersionedPayload
+from agentworks.env.record import emitted_var, read_env
 from agentworks.errors import AgentworksError, ExternalError, StateError
 from agentworks.execution.access import Admin, Agent
 from agentworks.plugins import Plugin, seated_plugin
 from agentworks.secrets.policy import TtyInteractionPolicy
+from agentworks.secrets.resolver import Resolver
 from agentworks.sessions import manager as session_manager
 from agentworks.sessions.manager._queries import session_description_data
 from agentworks.vms import manager as vm_manager
 from tests.conftest import ManifestDoc, stub_vm_ssh_identity
+from tests.env_support import emit
 from tests.feature_fixtures import DoubleFeature, SecondDoubleFeature, operations
 from tests.orchestrated_fixtures import proxmox_site, write_operator_config
 from tests.sessions.test_create_start_restart_orchestrated import (
@@ -284,6 +287,50 @@ def test_start_and_restart_run_session_features_before_the_old_runtime_is_touche
     resolved = [name for batch in resolve_counter for name in batch]
     assert sorted(name for name in resolved if name in _SECRETS) == sorted(_SECRETS)
     assert launch.harness_reads == ["refused"]
+
+
+def test_what_a_session_feature_set_for_its_launch_never_reads_as_stale(db: Database, launch: Any) -> None:
+    config = launch.config(_EMITTING)
+    launch.running_session()
+    emit(db, "vm", "box", vm={"cloud": {"FROM_FIRST": "vm", "AUTHORED": "vm", "OTHER": "vm"}})
+
+    session_manager.restart_session(db, config, name="s1", yes=True, interaction=TtyInteractionPolicy.REFUSE)
+
+    assert launch.pane_env["FROM_FIRST"] == "one"
+    record = read_env(db, "session", "s1")
+    assert record is not None and record.ancestors is not None
+    # The session's template authors AUTHORED, so its feature's emission of that name was not used.
+    assert record.launch_only == {"FROM_FIRST"}
+    assert (record.ancestors["OTHER"], "FROM_FIRST" in record.ancestors) == (("vm", emitted_var("cloud", "vm")), False)
+
+    def stale() -> list[str]:
+        state = session_manager.session_description(db, config, name="s1").instance_state
+        [comparison] = [item for item in state.comparisons if item.key == "launch-env"]
+        return [item.field for item in comparison.differences]
+
+    assert stale() == []
+    emit(db, "vm", "box", vm={"cloud": {"FROM_FIRST": "changed", "OTHER": "vm"}})
+    assert stale() == []
+    emit(db, "vm", "box", vm={"cloud": {"OTHER": "changed"}})
+    assert stale() == ["OTHER"]
+
+
+def test_an_ancestor_s_unreadable_feature_record_leaves_a_restarted_session_running(
+    db: Database, launch: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    config = launch.config(_EMITTING)
+    launch.running_session()
+    damaged = {AppliedStateKey.FEATURE_SETUP: VersionedPayload(99, {})}
+    db.instance_state.replace_applied_slices("vm", "box", "fixture", damaged)
+    monkeypatch.setattr(Resolver, "resolve", lambda self: pytest.fail("the launch's secrets were resolved"))
+
+    with pytest.raises(AgentworksError):
+        session_manager.restart_session(db, config, name="s1", yes=True, interaction=TtyInteractionPolicy.REFUSE)
+
+    # Not even a session feature ran.
+    assert operations() == []
+    assert "kill" not in launch.events and "tmux_create" not in launch.events
+    assert read_env(db, "session", "s1") is None
 
 
 def test_a_feature_that_fails_on_restart_leaves_the_running_session_untouched(db: Database, launch: Any) -> None:
@@ -668,18 +715,12 @@ def test_a_launch_receives_the_current_value_of_a_secret_an_owner_or_its_own_fea
     assert "handed-on-private" not in stored and "token-private" not in stored
 
 
-@pytest.mark.parametrize("operation", ["create", "restart"])
-def test_a_launch_whose_owner_changed_while_it_resolved_is_refused_and_touches_nothing(
-    db: Database, launch: Any, monkeypatch: pytest.MonkeyPatch, operation: str
-) -> None:
-    from agentworks.errors import StateConflictError
+def _vm_emits_another_once_resolved(db: Database, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Have the VM name ``handed-on``, which can be supplied, and ``later`` once the launch's secrets have resolved."""
     from agentworks.secrets.resolver import Resolver
 
     monkeypatch.setenv("AW_SECRET_HANDED_ON", "handed-on-private")
     _vm_emits(db, "handed-on")
-    config = launch.config({"double": {}})
-    if operation == "restart":
-        launch.running_session()
     resolve = Resolver.resolve
 
     def resolving(self: Resolver) -> None:
@@ -688,13 +729,33 @@ def test_a_launch_whose_owner_changed_while_it_resolved_is_refused_and_touches_n
 
     monkeypatch.setattr(Resolver, "resolve", resolving)
 
-    with pytest.raises(StateError) as refused:
-        _launch_session(db, launch, config, operation)
-    # A restart reports its targets' refusals together, under one error.
-    assert operation == "restart" or isinstance(refused.value, StateConflictError)
 
-    assert "kill" not in launch.events and "tmux_create" not in launch.events and operations() == []
-    assert (db.get_session("s1") is None) == (operation == "create")
+def test_a_create_whose_owner_changed_while_it_resolved_is_refused_and_touches_nothing(
+    db: Database, launch: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from agentworks.errors import StateConflictError
+
+    config = launch.config({"double": {}})
+    _vm_emits_another_once_resolved(db, monkeypatch)
+
+    with pytest.raises(StateConflictError):
+        _launch_session(db, launch, config, "create")
+
+    assert "tmux_create" not in launch.events and operations() == []
+    assert db.get_session("s1") is None
+
+
+def test_a_restart_composes_the_emission_it_collected_secrets_for(
+    db: Database, launch: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """It resolves under the set it launches from, so it reads its owners' emission once, before it resolves."""
+    config = launch.config({"double": {}})
+    launch.running_session()
+    _vm_emits_another_once_resolved(db, monkeypatch)
+
+    _launch_session(db, launch, config, "restart")
+
+    assert launch.pane_env["FROM_VM"] == "handed-on-private"
 
 
 @pytest.mark.parametrize("operation", ["create", "restart"])

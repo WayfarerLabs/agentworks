@@ -15,14 +15,12 @@ from agentworks.artifacts.state import (
     declaration_digest,
     read_captures,
 )
-from agentworks.env.merge import EmittedEnv
 from agentworks.errors import ConfigError, StateError
 from agentworks.feature_setup.hints import without_withdrawn_hints
 from agentworks.feature_setup.state import read_feature_setup
 from agentworks.harness_setup.inputs import SetupInputs
 from agentworks.harness_setup.state import UnsupportedNativeSetupVersionError, read_native_setup
 from agentworks.owner_setup.outcomes import sanitize_setup_diagnostic
-from agentworks.secrets.orchestration import SecretTarget
 
 if TYPE_CHECKING:
     from agentworks.artifacts.application import OwnedArtifactFile
@@ -51,6 +49,12 @@ class ArtifactOwnerView:
     @property
     def diagnostic(self) -> str:
         return " ".join(value for value in (self.reason, self.repair_hint) if value)
+
+    def with_unavailable_env(self, reason: str) -> ArtifactOwnerView:
+        """Mark a recorded setup whose env could not be compared, whatever comparing it without that env gave."""
+        if self.record is None or self.capture_status != "current" or self.status not in ("current", "stale"):
+            return self
+        return replace(self, status="unavailable", reason=reason, repair_hint=None)
 
     def with_unavailable_routes(self, reasons: tuple[str, ...]) -> ArtifactOwnerView:
         """Include unavailable incoming routes in this owner's artifact health."""
@@ -480,7 +484,7 @@ def session_ancestor_views(
         raise StateError("artifact routing requires the session's actual workspace on its VM")
     vm_inputs = _vm_inputs(db, registry, vm)
     vm_view = inspect_owner_artifacts(db, registry, vm_inputs, integration_name)
-    user_inputs = _user_inputs(db, registry, vm, vm_inputs, agent_name)
+    user_inputs = _user_inputs(db, registry, vm, agent_name)
     user_routes = setup_inherited_inputs(vm_view, "user", integration_name)
     user_view = inspect_owner_artifacts(
         db,
@@ -489,7 +493,7 @@ def session_ancestor_views(
         integration_name,
         inherited=user_routes.inputs.deferred,
     ).with_unavailable_routes(user_routes.unavailable_reasons)
-    workspace_inputs = _workspace_inputs(db, registry, workspace, vm_inputs)
+    workspace_inputs = _workspace_inputs(db, registry, vm, workspace)
     workspace_routes = setup_inherited_inputs(vm_view, "workspace", integration_name)
     workspace_view = inspect_owner_artifacts(
         db,
@@ -615,6 +619,7 @@ def _require(view: ArtifactOwnerView) -> ArtifactOwnerView:
 
 
 def _vm_inputs(db: Database, registry: Registry, vm: VMRow) -> SetupInputs:
+    from agentworks.env.applied import applied_scopes
     from agentworks.vms.templates import resolve_live_template
 
     template = resolve_live_template(db, registry, vm.name, vm.template)
@@ -623,14 +628,14 @@ def _vm_inputs(db: Database, registry: Registry, vm: VMRow) -> SetupInputs:
         vm.name,
         "vm",
         template.harness_integrations,
-        SecretTarget(vm=template.env, emitted=EmittedEnv()),
+        applied_scopes(db, registry, vm, emission=False).target(),
         artifacts=template.artifacts,
     )
 
 
-def _user_inputs(
-    db: Database, registry: Registry, vm: VMRow, ancestor: SetupInputs, agent_name: str | None
-) -> SetupInputs:
+def _user_inputs(db: Database, registry: Registry, vm: VMRow, agent_name: str | None) -> SetupInputs:
+    from agentworks.env.applied import applied_scopes
+
     if agent_name is None:
         from agentworks.vms.admin_templates import resolve_live_template as resolve_admin
 
@@ -640,7 +645,7 @@ def _user_inputs(
             vm.name,
             "admin",
             admin.active_harness_integrations,
-            SecretTarget(vm=ancestor.target.vm, admin=admin.env, emitted=EmittedEnv()),
+            applied_scopes(db, registry, vm, admin=True, emission=False).target(),
             artifacts=admin.artifacts,
         )
     from agentworks.agents.templates import resolve_live_template as resolve_agent
@@ -654,12 +659,13 @@ def _user_inputs(
         agent.name,
         "agent",
         template.harness_integrations,
-        SecretTarget(vm=ancestor.target.vm, agent=template.env, emitted=EmittedEnv()),
+        applied_scopes(db, registry, vm, agent=agent, emission=False).target(),
         artifacts=template.artifacts,
     )
 
 
-def _workspace_inputs(db: Database, registry: Registry, workspace: WorkspaceRow, ancestor: SetupInputs) -> SetupInputs:
+def _workspace_inputs(db: Database, registry: Registry, vm: VMRow, workspace: WorkspaceRow) -> SetupInputs:
+    from agentworks.env.applied import applied_scopes
     from agentworks.workspaces.templates import resolve_live_template
 
     template = resolve_live_template(db, registry, workspace.name, workspace.template)
@@ -668,6 +674,6 @@ def _workspace_inputs(db: Database, registry: Registry, workspace: WorkspaceRow,
         workspace.name,
         "workspace",
         template.harness_integrations,
-        SecretTarget(vm=ancestor.target.vm, workspace=template.env, emitted=EmittedEnv()),
+        applied_scopes(db, registry, vm, workspace=workspace, emission=False).target(),
         artifacts=template.artifacts,
     )

@@ -127,21 +127,25 @@ def _accept_family(
             assert target is not None
             if invocation.operation is not None:
                 assert held is not None
+                status = observations.get(name, SessionStatus.UNKNOWN)
                 if target is DesiredRuntimeState.RUNNING:
                     sessions.validate_session_observed_policy(
                         session,
-                        observations.get(name, SessionStatus.UNKNOWN),
+                        status,
                         replace_running=invocation.operation == "restart",
                         force=invocation.force,
                         intent=invocation.intent,
                         running_restart_authorized=name in invocation.authorized_running,
+                    )
+                    sessions.require_launch_emission_readable(
+                        invocation.db, session, vm, status, replace_running=invocation.operation == "restart"
                     )
                 # The intent this records replaces the one stored now, read under the brief set.
                 stored = invocation.db.get_session(name)
                 previous = (stored or session).desired_runtime_state
                 declaration = invocation.declarations.get(name)
                 if declaration is not None:
-                    declaration.accept(observations.get(name, SessionStatus.UNKNOWN))
+                    declaration.accept(status)
                 session = sessions.accept_session_runtime_state(invocation.db, session, state=target, held=held)
                 invocation.sessions[name] = session
                 invocation.record("session", name, desired_runtime_state=target)
@@ -206,6 +210,31 @@ def _needs_running_vm(invocation: RuntimeInvocation, vm_name: str) -> bool:
         or target is not DesiredRuntimeState.STOPPED
         and _needs_running_guest(invocation, vm_name)
     )
+
+
+def block_unreadable_launches(invocation: RuntimeInvocation, vm_name: str) -> None:
+    """Block each session on a VM that is off whose launch needs a feature setup record that cannot be read.
+
+    Every session that is to run there needs a launch, so this is known
+    before the VM is started, which a session that cannot launch must not
+    cause.
+    """
+    import agentworks.sessions.manager as sessions
+
+    routes = dict(invocation.selection.session_routes)
+    for name, session in invocation.sessions.items():
+        if (
+            invocation.unavailable("session", name)
+            or routes[name] != vm_name
+            or session.desired_runtime_state is not DesiredRuntimeState.RUNNING
+        ):
+            continue
+        try:
+            sessions.require_launch_emission_readable(
+                invocation.db, session, invocation.vms[vm_name], SessionStatus.STOPPED, replace_running=False
+            )
+        except StateError as error:
+            invocation.fail("session", name, error, blocked=True)
 
 
 def _block_family(invocation: RuntimeInvocation, vm_name: str, error: Exception | str) -> None:
@@ -274,6 +303,8 @@ def prepare_infrastructure(invocation: RuntimeInvocation) -> None:
     for name, context in invocation.contexts.items():
         if name in invocation.failed_families:
             continue
+        if context.observed_status in OFF:
+            block_unreadable_launches(invocation, name)
         if not _needs_running_vm(invocation, name):
             continue
         try:

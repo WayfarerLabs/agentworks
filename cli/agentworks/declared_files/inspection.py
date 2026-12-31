@@ -1,4 +1,4 @@
-"""Whether a scope's declared files are current: the describe comparison and the pending-change warning.
+"""Whether a scope's declared files are current, for describe and for the pending-change warning.
 
 Both read only the declarations and the ``files`` record: they resolve no
 secret, capture no source and connect to nothing. Each entry projects to its
@@ -11,7 +11,8 @@ from __future__ import annotations
 from dataclasses import replace
 from typing import TYPE_CHECKING, Literal, NamedTuple
 
-from agentworks.applied_set import compare, warn_pending
+from agentworks.applied_inspection import NoRecord, compared, include_applied_record
+from agentworks.applied_set import apply_remedy, compare
 from agentworks.db import AppliedStateKey
 from agentworks.declared_files.entry import SecretFileEntry, SourceFileEntry, TextFileEntry, declared_mode
 from agentworks.declared_files.features import scope_files_table, unavailable_features
@@ -25,29 +26,27 @@ from agentworks.declared_files.record import (
 )
 from agentworks.errors import AgentworksError, StateError
 from agentworks.instance_description import (
-    ComparisonDifference,
     InstanceComparison,
     InstanceStateDescription,
     InstanceStateIssue,
     InstanceStateIssueCode,
-    LifecycleEvidence,
-    UnconsumedRecord,
 )
 
 if TYPE_CHECKING:
     from collections.abc import Mapping
 
-    from agentworks.db import Database, InstanceStateInspection, WorkspaceRow
+    from agentworks.applied_set import ProvisionedScope, SetComparison
+    from agentworks.db import Database, InstanceStateInspection
     from agentworks.declared_files.entry import FileEntry
     from agentworks.declared_files.features import DeclaresFiles, EffectiveFile
-    from agentworks.declared_files.record import ComponentFiles, FilesComponent, FilesRecord, RecordedFile
+    from agentworks.declared_files.record import ComponentFiles, FilesRecord, RecordedFile
     from agentworks.machine_output import JsonObject, JsonValue
-    from agentworks.resources import Registry
+    from agentworks.resources.registry import Registry
 
 type FilesOwnerKind = Literal["vm", "agent", "workspace"]
 
 _KEY = AppliedStateKey.FILES.value
-_COMPARISON_KEYS: dict[FilesComponent, str] = {
+_COMPARISON_KEYS: dict[ProvisionedScope, str] = {
     "vm": "vm-files",
     "admin": "admin-files",
     "agent": _KEY,
@@ -72,7 +71,7 @@ class FileReference(NamedTuple):
         return {"mode": f"{self.mode:04o}", "kind": self.kind, field: self.reference}
 
 
-def declared_references(component: FilesComponent, files: Mapping[str, EffectiveFile]) -> dict[str, FileReference]:
+def declared_references(component: ProvisionedScope, files: Mapping[str, EffectiveFile]) -> dict[str, FileReference]:
     """Each declared key's reference, with the mode it declares or its scope gives it."""
     return {key: _declared_reference(component, file.entry) for key, file in files.items()}
 
@@ -82,17 +81,6 @@ def recorded_references(entries: ComponentFiles) -> dict[str, FileReference]:
     return {key: _recorded_reference(entry) for key, entry in entries.items()}
 
 
-def files_remedy(owner_kind: FilesOwnerKind, owner_name: str) -> str:
-    """The command that applies an owner's declared files."""
-    match owner_kind:
-        case "vm":
-            return f"agw vm reinit {owner_name}"
-        case "agent":
-            return f"agw agent reinit {owner_name}"
-        case "workspace":
-            return f"agw workspace repair {owner_name}"
-
-
 def include_declared_files(
     state: InstanceStateDescription,
     inspection: InstanceStateInspection,
@@ -100,7 +88,7 @@ def include_declared_files(
     registry: Registry | None,
     owner_kind: FilesOwnerKind,
     owner_name: str,
-    declared: Mapping[FilesComponent, DeclaresFiles | None],
+    declared: Mapping[ProvisionedScope, DeclaresFiles | None],
 ) -> InstanceStateDescription:
     """Add the ``files`` record as lifecycle evidence and one comparison per component.
 
@@ -114,11 +102,22 @@ def include_declared_files(
     unavailable too, and each such feature adds a ``feature-unavailable``
     issue, since nothing else reports it.
     """
-    record, state = _inspected_record(state, inspection)
+    included = include_applied_record(
+        state,
+        inspection,
+        AppliedStateKey.FILES,
+        decode=decode_files,
+        unsupported=UnsupportedFilesVersionError,
+        listed=_record_data,
+    )
+    found, state = included
+    # An owner with no record has applied no files.
+    record: FilesRecord | NoRecord = {} if found is NoRecord.ABSENT else found
+    remedy = apply_remedy(owner_kind, owner_name)
+
     issues = list(state.issues)
-    comparisons: list[InstanceComparison] = []
-    remedy = files_remedy(owner_kind, owner_name)
-    for component, declaration in declared.items():
+
+    def comparison(component: ProvisionedScope, declaration: DeclaresFiles | None) -> InstanceComparison:
         key = _COMPARISON_KEYS[component]
         files = _effective_files(registry, component, owner_name, declaration)
         if files is None and registry is not None and declaration is not None:
@@ -126,72 +125,39 @@ def include_declared_files(
                 InstanceStateIssue(InstanceStateIssueCode.FEATURE_UNAVAILABLE, slot=component, feature=name)
                 for name in unavailable_features(registry, component, owner_name, declaration)
             )
-        if files is None or record is None:
-            comparisons.append(InstanceComparison(key, "unverifiable"))
-            continue
-        wanted = declared_references(component, files)
+        if files is None or isinstance(record, NoRecord):
+            return InstanceComparison(key, "unverifiable")
         recorded = recorded_references(record.get(component, {}))
-        changes = compare(wanted, recorded)
-        differences = tuple(
-            ComparisonDifference(
-                path,
-                _reference_data(recorded.get(path)),
-                _reference_data(wanted.get(path)),
-            )
-            for path in sorted((*changes.added, *changes.changed, *changes.removed))
-        )
-        comparisons.append(
-            InstanceComparison(key, "match", ())
-            if changes.current
-            else InstanceComparison(key, "drift", differences, remedy=remedy)
-        )
+        return compared(key, declared_references(component, files), recorded, remedy=remedy)
+
+    comparisons = [comparison(component, declaration) for component, declaration in declared.items()]
     return replace(state, comparisons=(*state.comparisons, *comparisons), issues=tuple(issues))
 
 
-def warn_if_pending(
+def pending_files(
     db: Database,
     registry: Registry,
     owner_kind: FilesOwnerKind,
     owner_name: str,
-    declared: Mapping[FilesComponent, DeclaresFiles | None],
-) -> None:
-    """Warn once per request for each composed component whose declared files differ from its record.
+    declared: Mapping[ProvisionedScope, DeclaresFiles],
+) -> dict[ProvisionedScope, SetComparison]:
+    """Each declared component's comparison with the ``files`` record, or none when that does not decode.
 
-    A component whose declaration does not resolve or activates a feature that
-    cannot be bound, or an owner whose record does not decode, is left to
-    describe, which reports it as unverifiable.
+    A component that activates a feature that cannot be bound is left out.
     """
     try:
         record = read_files(db, owner_kind, owner_name)
     except StateError:
-        return
-    for component, declaration in declared.items():
-        files = _effective_files(registry, component, owner_name, declaration)
-        if files is None:
-            continue
-        warn_pending(
-            _KEY,
-            owner_kind,
-            owner_name,
-            component,
-            compare(declared_references(component, files), recorded_references(record.get(component, {}))),
-            remedy=files_remedy(owner_kind, owner_name),
-        )
-
-
-def warn_if_workspace_pending(db: Database, registry: Registry, workspace: WorkspaceRow) -> None:
-    """:func:`warn_if_pending` for a composed workspace, whose declared files come from strict selection."""
-    warn_if_pending(
-        db,
-        registry,
-        "workspace",
-        workspace.name,
-        {"workspace": _strict_workspace_declaration(db, registry, workspace)},
-    )
+        return {}
+    return {
+        component: compare(declared_references(component, files), recorded_references(record.get(component, {})))
+        for component, declaration in declared.items()
+        if (files := _effective_files(registry, component, owner_name, declaration)) is not None
+    }
 
 
 def _effective_files(
-    registry: Registry | None, component: FilesComponent, owner_name: str, declaration: DeclaresFiles | None
+    registry: Registry | None, component: ProvisionedScope, owner_name: str, declaration: DeclaresFiles | None
 ) -> Mapping[str, EffectiveFile] | None:
     """The component's effective files, or ``None`` when they cannot be told.
 
@@ -206,70 +172,12 @@ def _effective_files(
         return None
 
 
-def _strict_workspace_declaration(db: Database, registry: Registry, workspace: WorkspaceRow) -> DeclaresFiles | None:
-    """A workspace's declaration by strict selection, or ``None`` when its binding does not resolve.
-
-    Strict selection resolves the selected template with the stored overlay and
-    never falls back to the overlay alone, which would leave the template's
-    files undeclared and so show them as removals.
-    """
-    from agentworks.workspaces.templates import resolve_strict_template_with_provenance
-
-    try:
-        return resolve_strict_template_with_provenance(db, registry, workspace.name, workspace.template).value
-    except AgentworksError:
-        return None
-
-
-def _inspected_record(
-    state: InstanceStateDescription, inspection: InstanceStateInspection
-) -> tuple[FilesRecord | None, InstanceStateDescription]:
-    """The decoded record, empty when none is stored, or ``None`` with the evidence of why it is unavailable."""
-    selected = next(
-        (item.record for item in inspection.applied_slices if item.record.key is AppliedStateKey.FILES),
-        None,
-    )
-    if selected is None:
-        damaged = any(
-            item.metadata.record_type == "applied-state" and item.metadata.record_key == _KEY
-            for item in inspection.malformed_records
-        )
-        if damaged:
-            # The metadata projection already reports the damaged record's issue.
-            return None, _with_evidence(state, LifecycleEvidence(_KEY, "unavailable"))
-        return {}, state
-    try:
-        record = decode_files(selected)
-    except UnsupportedFilesVersionError:
-        return None, replace(
-            _with_evidence(state, LifecycleEvidence(_KEY, "unavailable")),
-            unconsumed_records=(
-                *state.unconsumed_records,
-                UnconsumedRecord("applied-state", _KEY, selected.payload.payload_version, selected.recorded_at),
-            ),
-            issues=(
-                *state.issues,
-                InstanceStateIssue(InstanceStateIssueCode.APPLIED_RECORD_UNSUPPORTED, record_key=_KEY),
-            ),
-        )
-    except StateError:
-        return None, replace(
-            _with_evidence(state, LifecycleEvidence(_KEY, "unavailable")),
-            issues=(
-                *state.issues,
-                InstanceStateIssue(InstanceStateIssueCode.APPLIED_RECORD_MALFORMED, record_key=_KEY),
-            ),
-        )
-    value: JsonObject = {
+def _record_data(record: FilesRecord) -> JsonObject:
+    """The record as describe lists it."""
+    return {
         component: [_listed(path, entry) for path, entry in sorted(entries.items())]
         for component, entries in sorted(record.items())
     }
-    evidence = LifecycleEvidence(_KEY, "recorded", selected.recorded_at, selected.operation, value)
-    return record, _with_evidence(state, evidence)
-
-
-def _with_evidence(state: InstanceStateDescription, evidence: LifecycleEvidence) -> InstanceStateDescription:
-    return replace(state, lifecycle_evidence=(*state.lifecycle_evidence, evidence))
 
 
 def _listed(path: str, entry: RecordedFile) -> JsonValue:
@@ -291,11 +199,7 @@ def _listed(path: str, entry: RecordedFile) -> JsonValue:
     return listed
 
 
-def _reference_data(reference: FileReference | None) -> JsonValue:
-    return None if reference is None else reference.data()
-
-
-def _declared_reference(component: FilesComponent, entry: FileEntry) -> FileReference:
+def _declared_reference(component: ProvisionedScope, entry: FileEntry) -> FileReference:
     mode = declared_mode(component, entry)
     match entry.root:
         case TextFileEntry() as text:

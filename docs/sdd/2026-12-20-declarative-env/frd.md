@@ -225,3 +225,9 @@ operator chose "Report stale" (R6) and wrote:]
 
 > Yep, please keep this 100% consistent. We need to do everything we can to keep this understandable
 > and intuitive.
+
+### 2026-12-27
+
+[Asked in which release the upgrade fallback should be removed, now that 0.22.0 has shipped without
+this change and 0.23.0 is the first release that can contain it, the operator chose "0.24.0". It
+supersedes the 2026-12-20 choice of 0.23.0.]

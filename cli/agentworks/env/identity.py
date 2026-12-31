@@ -16,6 +16,13 @@ SessionKind = Literal["admin", "agent"]
 
 WORKSPACE_IDENTITY_KEYS = frozenset({"AGENTWORKS_WORKSPACE", "AGENTWORKS_WORKSPACE_DIR"})
 SESSION_IDENTITY_KEYS = frozenset({"AGENTWORKS_SESSION", "AGENTWORKS_SESSION_KIND"})
+
+
+def managed_identity_keys(*, workspace: bool, session: bool) -> frozenset[str]:
+    """The names managed identity replaces in a context that has a workspace, a session, or neither."""
+    return (WORKSPACE_IDENTITY_KEYS if workspace else frozenset()) | (SESSION_IDENTITY_KEYS if session else frozenset())
+
+
 LAUNCH_IDENTITY_ENV = frozenset({"_AGW_SESSION_UUID", "_AGW_RUN_ID"})
 """The names outside ``AGENTWORKS_*`` that a session launch sets itself and refuses in a session's env."""
 

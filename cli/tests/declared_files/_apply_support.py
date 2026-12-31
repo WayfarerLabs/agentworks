@@ -31,8 +31,8 @@ if TYPE_CHECKING:
 
     import pytest
 
+    from agentworks.applied_set import ProvisionedScope
     from agentworks.capabilities.secret_backend import BackendResolution, SecretLookupRequest
-    from agentworks.declared_files.record import FilesComponent
     from agentworks.execution.files import Files
     from tests.vm_access_support import Call
 
@@ -42,7 +42,7 @@ ADMIN_UID = 1000
 WORKSPACE_GID = 2001
 
 
-def plan(component: FilesComponent, entries: dict[str, dict[str, str]]) -> FilesPlan:
+def plan(component: ProvisionedScope, entries: dict[str, dict[str, str]]) -> FilesPlan:
     """A plan of ``entries``, each a raw ``text``, ``secret`` or ``source`` declaration, from one layer."""
     files = {}
     for key, raw in entries.items():
@@ -74,7 +74,7 @@ def applying_no_files(step: Callable[..., object]) -> Callable[..., AppliedCompo
     return run
 
 
-def no_files(component: FilesComponent) -> PreparedFiles:
+def no_files(component: ProvisionedScope) -> PreparedFiles:
     """A component's prepared files with nothing declared."""
     return PreparedFiles(FilesPlan(component, {}), {})
 

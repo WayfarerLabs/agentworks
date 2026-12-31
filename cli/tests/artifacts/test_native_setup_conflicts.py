@@ -25,9 +25,9 @@ from agentworks.harness_setup.model import SetupRecord
 from agentworks.plugins.claude.harness_integration import ClaudeCodeIntegration
 from agentworks.plugins.codex.harness_integration import CodexIntegration
 from agentworks.plugins.grok.harness_integration import GrokBuildIntegration
+from agentworks.secrets import SecretTarget
 from tests.artifacts._fixtures import group, received
 from tests.artifacts.test_native_delivery import artifact, context, owned
-from tests.secret_target_support import authored_target
 from tests.vm_access_support import Admin, RecordingVMAccess
 
 
@@ -85,7 +85,7 @@ def test_setup_conflict_cause_and_hint_survive_redacted_persistence_and_inspecti
         name="fixture",
         component="agent",
         activations={"claude-code": CapabilityConfig()},
-        target=authored_target(vm={}),
+        target=SecretTarget(vm={}),
     )
     view = ArtifactOwnerView(owner, None, "current", "incomplete", record=saved)
     projected = _integration_metadata(owner, "claude-code", view)

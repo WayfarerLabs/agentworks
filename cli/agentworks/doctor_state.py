@@ -8,11 +8,12 @@ from typing import TYPE_CHECKING
 from agentworks.path_rendering import format_host_path
 
 if TYPE_CHECKING:
-    from collections.abc import Iterator
+    from collections.abc import Iterator, Sequence
 
     from agentworks.config import Config
     from agentworks.db import (
         Database,
+        InstanceKind,
         InstanceRecordMetadata,
         InstanceStateInspection,
         VMRow,
@@ -176,8 +177,14 @@ def check_database(config: Config | None = None) -> HealthGroup:
                     vms = database.list_vms()
                     counts = _live_resource_counts(database, vms)
                     inspection = database.instance_state.inspect_all_instance_state()
+                    owners: list[tuple[InstanceKind, str]] = [
+                        *(("vm", vm.name) for vm in vms),
+                        *(("workspace", workspace.name) for workspace in database.list_workspaces()),
+                        *(("agent", agent.name) for agent in database.list_agents()),
+                    ]
                 _report_contents(group, vms=vms, counts=counts)
                 _report_instance_state(group, config, vms, inspection)
+                _append_unrecorded_env(group, owners, inspection)
             elif current < latest:
                 group.warn(
                     "Schema",
@@ -235,6 +242,50 @@ def _report_contents(
             group.warn(f"VM '{vm.name}'", "unexpected initialization state")
 
 
+def _malformed_hint(metadata: InstanceRecordMetadata) -> str:
+    """How to repair a malformed record: applying a scope replaces its ``env`` record, whatever that holds."""
+    from agentworks.applied_set import apply_remedy
+    from agentworks.db import AppliedStateKey
+
+    if (
+        metadata.record_key == AppliedStateKey.ENV.value
+        and metadata.instance_kind is not None
+        and metadata.instance_name is not None
+        and metadata.owner_exists
+    ):
+        return f"Run '{apply_remedy(metadata.instance_kind, metadata.instance_name)}' to record it again."
+    return "Back up the state database before repairing it, or restore a known-good backup."
+
+
+def _append_unrecorded_env(
+    group: HealthGroup, owners: Sequence[tuple[InstanceKind, str]], inspection: InstanceStateInspection
+) -> None:
+    """Warn of each VM, workspace and agent that has never recorded its ``env``.
+
+    Sessions are left out: every launch records a session's own.
+    """
+    from agentworks.applied_set import apply_remedy
+    from agentworks.db import AppliedStateKey
+    from agentworks.env.unrecorded import UNRECORDED_ENV_REMOVAL
+
+    metadata = (
+        *(item.metadata for item in inspection.applied_slices),
+        *(item.metadata for item in inspection.unconsumed_records),
+        *(item.metadata for item in inspection.malformed_records),
+    )
+    recorded = {
+        (item.instance_kind, item.instance_name) for item in metadata if item.record_key == AppliedStateKey.ENV.value
+    }
+    for kind, name in owners:
+        if (kind, name) not in recorded:
+            group.warn(
+                f"{kind} {name!r} env",
+                "never applied, so new shells and sessions take its current declarations",
+                hint=f"Run '{apply_remedy(kind, name)}' before upgrading to {UNRECORDED_ENV_REMOVAL}, "
+                "which requires it.",
+            )
+
+
 def _report_instance_state(
     group: HealthGroup,
     config: Config | None,
@@ -251,6 +302,7 @@ def _report_instance_state(
         InstanceStateHealthFactType,
         Status,
     )
+    from agentworks.env.record import UnsupportedEnvVersionError, decode_env
     from agentworks.errors import StateError
     from agentworks.feature_setup.state import UnsupportedFeatureSetupVersionError, decode_feature_setup
     from agentworks.harness_setup.state import UnsupportedNativeSetupVersionError, decode_native_setup
@@ -335,7 +387,7 @@ def _report_instance_state(
             f"record is malformed ({malformed_record.diagnostic.value})",
             InstanceStateHealthFactType.MALFORMED_RECORD,
             malformed_record.metadata,
-            hint="Back up the state database before repairing it, or restore a known-good backup.",
+            hint=_malformed_hint(malformed_record.metadata),
         )
 
     for unconsumed_record in inspection.unconsumed_records:
@@ -431,6 +483,15 @@ def _report_instance_state(
                     InstanceStateHealthFactType.COVERAGE,
                     metadata,
                 )
+            elif applied_record.record.key is AppliedStateKey.ENV:
+                decode_env(applied_record.record)
+                add(
+                    Status.OK,
+                    label(metadata),
+                    "env recorded",
+                    InstanceStateHealthFactType.COVERAGE,
+                    metadata,
+                )
             elif applied_record.record.key is AppliedStateKey.HARNESS_NATIVE_SETUP:
                 native = decode_native_setup(applied_record.record)
                 incomplete = any(not record.complete for record in native.records)
@@ -467,6 +528,7 @@ def _report_instance_state(
             UnsupportedNativeSetupVersionError,
             UnsupportedArtifactCaptureVersionError,
             UnsupportedFilesVersionError,
+            UnsupportedEnvVersionError,
         ):
             add(
                 Status.INFO,
@@ -483,7 +545,7 @@ def _report_instance_state(
                 "record payload is malformed",
                 InstanceStateHealthFactType.MALFORMED_RECORD,
                 metadata,
-                hint="Back up the state database before repairing it, or restore a known-good backup.",
+                hint=_malformed_hint(metadata),
             )
 
     current_identity: SSHIdentity | None = None

@@ -29,13 +29,13 @@ from ._status import observe_vm_statuses, project_vm_status
 from .boundary import _platform_ops_ctx, _warn_legacy_release
 
 if TYPE_CHECKING:
+    from agentworks.applied_set import ProvisionedScope
     from agentworks.config import Config
     from agentworks.db import Database, DesiredOverlayRecord, InstanceStateInspection, VMRow
-    from agentworks.declared_files.features import DeclaresFiles
-    from agentworks.declared_files.record import FilesComponent
     from agentworks.instance_description import InstanceSpecUnavailableReason, InstanceStateDescription
     from agentworks.machine_output import JsonObject
     from agentworks.resources.registry import Registry
+    from agentworks.scope_declarations import DeclaresScope
     from agentworks.secrets.policy import TtyInteractionPolicy
     from agentworks.vms.applied_state import SSHAppliedState
 
@@ -810,7 +810,7 @@ def _vm_instance_state(
 
     current_vm: SpecResolution
     current_admin: SpecResolution
-    file_declarations: dict[FilesComponent, DeclaresFiles | None] = {"vm": None, "admin": None}
+    declarations: dict[ProvisionedScope, DeclaresScope | None] = {"vm": None, "admin": None}
     if desired_unavailable is not None:
         vm_spec = admin_spec = InstanceSpec("unavailable", reason=desired_unavailable)
         current_vm = UnresolvedSpec(vm_selection, "instance-spec-unavailable")
@@ -845,7 +845,7 @@ def _vm_instance_state(
                 overlay=None if vm_overlay is None else vm_overlay.declaration,
                 instance_name=vm.name,
             )
-            file_declarations["vm"] = vm_resolution.value
+            declarations["vm"] = vm_resolution.value
             current_vm = project_resolved_spec(vm_resolution, vm_selection)
         except NotFoundError:
             current_vm = UnresolvedSpec(vm_selection, "missing-selection")
@@ -857,7 +857,7 @@ def _vm_instance_state(
                 overlay=admin_overlay,
                 instance_name=vm.name,
             )
-            file_declarations["admin"] = admin_resolution.value
+            declarations["admin"] = admin_resolution.value
             current_admin = project_resolved_spec(admin_resolution, admin_selection)
         except NotFoundError:
             current_admin = UnresolvedSpec(admin_selection, "missing-selection")
@@ -1024,6 +1024,7 @@ def _vm_instance_state(
         issues=tuple(issues),
     )
     from agentworks.declared_files.inspection import include_declared_files
+    from agentworks.env.inspection import include_declared_env
     from agentworks.feature_setup.inspection import include_feature_setup
     from agentworks.harness_setup.inspection import include_native_setup
 
@@ -1033,7 +1034,14 @@ def _vm_instance_state(
         registry=registry,
         owner_kind="vm",
         owner_name=vm.name,
-        declared=file_declarations,
+        declared=declarations,
+    )
+    state = include_declared_env(
+        state,
+        inspection,
+        owner_kind="vm",
+        owner_name=vm.name,
+        declared={scope: None if declared is None else declared.env for scope, declared in declarations.items()},
     )
     return state, ssh_applied
 
