@@ -327,20 +327,23 @@ reference or a retired harness activation list. `current` is the resolved shape 
 `resource show`, or `{status: "unresolved", selection: {kind, name}, reason}` where reason is
 `missing-selection`, `instance-spec-unavailable`, or `registry-unavailable`. A fact is
 `{key, status}` with status `not-recorded` or `unavailable`, or status `recorded` plus
-`recorded_at`, `operation`, and a typed `value` object. Each entry is a successful lifecycle
-operation's configuration-snapshot slice and may include evidence that its corresponding work
-succeeded. Comparisons are `{key, state, differences?}`; differences are
-`{field, recorded, current}`. Unconsumed records carry only safe type, key, version, and timestamp
-metadata. An issue contains an enumerated `code` plus optional `slot` or `record_key`. A
-`feature-unavailable` issue also carries `feature`: that feature is activated in the declaration
-`slot` names but cannot say which files it keeps, as when its plugin is disabled, so the comparison
-of that declaration's files is `unverifiable`. Malformed future record types use `record-malformed`
-rather than an applied-state issue code. These explicit inspection commands can show authored
-plaintext declaration values, but never resolved secret values; handle their human and JSON output
-as sensitive. Human describe renders instance specs, complete current specs, and lifecycle-evidence
-value objects as block YAML without the exhaustive per-leaf Value sources. Single-line comparison
-values remain compact JSON. JSON describe and both human and JSON template `resource show` retain
-full provenance. Human describe calls the recorded-fact section `Lifecycle evidence`.
+`recorded_at`, `operation`, and a typed `value` object. Each entry is what one lifecycle operation
+recorded applying, and may include evidence that its corresponding work succeeded. An `env` entry is
+written before the operation's later work, so it stands even if that work, such as the rest of a
+reinit or a session's start, then fails. Comparisons are `{key, state, differences?, remedy?}`;
+differences are `{field, recorded, current}`, and `remedy` is the command that brings the comparison
+to `match`, where one command does. Unconsumed records carry only safe type, key, version, and
+timestamp metadata. An issue contains an enumerated `code` plus an optional `slot`, an optional
+`record_key`, or both. A `feature-unavailable` issue also carries `feature`: that feature is
+activated in the declaration `slot` names but cannot say which files it keeps, as when its plugin is
+disabled, so the comparison of that declaration's files is `unverifiable`. Malformed future record
+types use `record-malformed` rather than an applied-state issue code. These explicit inspection
+commands can show authored plaintext declaration values, but never resolved secret values; handle
+their human and JSON output as sensitive. Human describe renders instance specs, complete current
+specs, and lifecycle-evidence value objects as block YAML without the exhaustive per-leaf Value
+sources. Single-line comparison values remain compact JSON. JSON describe and both human and JSON
+template `resource show` retain full provenance. Human describe calls the recorded-fact section
+`Lifecycle evidence`.
 
 `agw vm describe NAME --output json` uses command `vm.describe` and data `{vm, issues}`. `vm` has
 this ordered shape:
@@ -399,6 +402,43 @@ what declared the file: a template, the instance itself, or a feature that keeps
 `last_selected_identifier` is the name or ID of the provider item the last application read a secret
 from, such as the secret an Azure Key Vault tag lookup chose; it is never a value. It is absent when
 the secret's backend named none. It records the past and is not a current lookup.
+
+VM, agent, workspace and session instance state has an `env` fact once the scope's `env` has been
+applied. Its `value` maps each component (`vm`, `admin`, `agent`, `workspace` or `session`) to an
+array of `{key, declared_by, kind, secret?}` entries sorted by key. `declared_by` is the declaring
+resource as `KIND/NAME`, `kind` is `plaintext` or `secret`, and `secret` is a secret's name. A
+session's `value` also has `ancestors`: the variables its last launch took from its VM, admin,
+workspace or agent, each entry with a `scope`. For a variable that a feature emitted there,
+`declared_by` is `feature/NAME`. `launch_only` lists the variables the session's own features set
+for that launch. The fact never holds a plaintext's text or a secret's value.
+
+The `env` comparisons are keyed `vm-env` and `admin-env` on a VM, and `env` on an agent, a workspace
+or a session. They compare what is declared now with what was last applied:
+
+- `match`: nothing is pending.
+- `drift`: changes are pending. Each difference's `field` is a variable, and its `recorded` and
+  `current` are `{sha256}` for plaintext, `{secret}` for a secret's name, or null for a variable
+  that side lacks. `remedy` is the command that applies them.
+- `not-recorded`: this `env` was never applied, by a release that records it. `remedy` is the
+  command that applies it.
+- `unverifiable`: the declaration does not resolve, or the record cannot be read.
+
+A running session also has a `launch-env` comparison, of the variables it took from its VM, admin,
+workspace and agent at launch with what those have applied now:
+
+- `match`: the session has what they last applied.
+- `drift`: they have applied a change since the session launched, or their features now emit
+  something else. `differences` are as above, and `remedy` restarts the session. Moving the same
+  plain text between a declaration and a feature is no difference.
+- `not-recorded`: the session was launched by a release that does not record its `env`. `remedy`
+  restarts it.
+- `unverifiable`: the session's own record or one of theirs cannot be read, or one of them has no
+  record and its declaration does not resolve. When the session's own record is readable, each of
+  theirs that is not adds an issue whose `slot` is `vm`, `workspace` or `agent` and whose
+  `record_key` is `env`, or `feature-setup` for the record of what its features emitted.
+
+The session's own pending changes are under `env` alone. A variable its own features set for the
+launch is not compared, and a session that is not running has no `launch-env`.
 
 ```bash
 agw vm list --output json
@@ -1059,10 +1099,10 @@ timestamp directory is created with mode 0700 and its JSON files with mode 0600.
 only its owner and administrators can open the directory when the drive supports access rules, as
 NTFS does, and Python is 3.12.4 or later. An older 3.12 gives it the access rules of its parent
 folder, and a drive without access rules, such as exFAT, cannot restrict it at all. Instance specs
-can contain plaintext environment values, and a secret only by name. Keep the configured backup path
-on a trusted local filesystem, on Windows one that supports access rules, and protect any copies of
-the archive with equivalent access controls. Current archives use manifest version 5; their VM and
-session rows include the nullable latest-start observations.
+and recorded `env` can contain plaintext environment values, and a secret only by name. Keep the
+configured backup path on a trusted local filesystem, on Windows one that supports access rules, and
+protect any copies of the archive with equivalent access controls. Current archives use manifest
+version 5; their VM and session rows include the nullable latest-start observations.
 
 `agw vm shell` is the Agentworks-wrapped entry point; for raw SSH (VS Code Remote-SSH, `scp`, etc.),
 use the `awvm--<vm>` alias documented under [Direct SSH aliases](#direct-ssh-aliases).

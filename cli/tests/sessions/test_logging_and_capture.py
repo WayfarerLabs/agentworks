@@ -50,7 +50,7 @@ def test_admin_session_launch_redacts_resolved_values_in_actual_command_log(
     monkeypatch.setattr(_create, "_preflight_and_resolve", resolve)
     if operation == "restart":
         register_workload_secret(db, monkeypatch, name="fixture", value=secret)
-    monkeypatch.setattr(manager, "_resolve_session_env", lambda *args, **kwargs: {"TOKEN": kwargs["values"]["fixture"]})
+    monkeypatch.setattr(manager, "_compose_session_env", lambda *args, **kwargs: {"TOKEN": kwargs["values"]["fixture"]})
 
     import agentworks.execution as execution
 

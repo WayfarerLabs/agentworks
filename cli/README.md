@@ -169,15 +169,16 @@ Domain errors (SSH timeouts, validation failures, missing resources, etc.) surfa
 line: `Error: <message>`. Truly unexpected failures (internal bugs, OS-level errors, third-party
 library failures) also get a clean single-line message, plus the full traceback appended to
 `~/.config/agentworks/logs/error.log` for debugging. Pass `--debug` (or set `AGW_DEBUG=1`) to print
-the traceback to stderr instead. When a command has finished its checks and then fails while
+the traceback to stderr instead. Every secret the command resolved is redacted from the error, its
+hints and that traceback, in the forms and within the limits that
+[the secrets README](agentworks/secrets/README.md#value-handling) lists. When a command fails while
 creating or reinitializing a VM, agent, session or workspace, or while moving a workspace with
-`workspace rehome`, that traceback has the secrets the command resolved redacted. It keeps
-Agentworks' own errors, and leaves out any other underlying exception, usually with a note of its
-type. A session that fails to launch under `session start` or `session restart` writes no traceback
-to either place; its operation log records what ran. Debug mode also restores the Azure VM
-provider's credential-chain log lines, which are otherwise suppressed so a credential failure
-renders once as the typed error. Key Vault lookup diagnostics stay suppressed even in debug mode to
-keep provider values private.
+`workspace rehome`, the traceback can also leave out an underlying exception that is not one of
+Agentworks' own, usually with a note of its type. A session that fails to launch under
+`session start` or `session restart` writes no traceback to either place; its operation log records
+what ran. Debug mode also restores the Azure VM provider's credential-chain log lines, which are
+otherwise suppressed so a credential failure renders once as the typed error. Key Vault lookup
+diagnostics stay suppressed even in debug mode to keep provider values private.
 
 On an interactive terminal, output is colorized by role: a yellow `Warning:` prefix, a red `Error:`
 prefix, bold section headers, a dim-green result line (the closing "VM deleted", "rekeyed", etc.),
@@ -418,15 +419,47 @@ work classified by that backend as requiring operator action. Preflight fails on
 proves that the planned secret cannot currently be supplied under those restrictions. Preview does
 not return values.
 
+#### When an `env` change takes effect
+
+An `env` edit waits until the resource that declares it is applied:
+
+| Declared for | Applied by                                                                                  |
+| ------------ | ------------------------------------------------------------------------------------------- |
+| VM or admin  | `agw vm create`, `agw vm reinit`                                                            |
+| Agent        | `agw agent create`, `agw agent reinit`                                                      |
+| Workspace    | `agw workspace create`, `agw workspace repair`                                              |
+| Session      | every launch: `agw session create`, `start`, `restart`, `reconcile`, and `agw vm reconcile` |
+
+Shells and sessions use what each scope last applied. A secret's value is the exception: it resolves
+at every launch, so a rotated value needs no apply.
+
+- A **pending** change is declared but not applied. The describe commands show it as `env: drift`
+  (`vm-env` and `admin-env` on a VM) with the command that applies it, and a command that opens a
+  shell or launches a session warns about it.
+- A **stale** session is running with an `env` that its VM, workspace or agent, or a feature of one
+  of them, has since changed. `agw session describe` shows it as `launch-env: drift`.
+  `agw session restart` brings it up to date.
+
+A VM, workspace or agent that has never been applied by a release with these records uses its
+current declarations until 0.24.0. Describe shows it as `not-recorded`, and `agw doctor` lists each
+one with the command to run.
+
 Inspect the merged result for any context with `agw env show`:
 
 ```bash
-agw env show --session my-session              # secrets redacted as <from secret: name>
-agw env show --vm my-vm --resolve              # resolves through the active source chain
+agw env show --session my-session              # what the session's next launch gets
+agw env show --vm my-vm                        # what a VM shell gets
+agw env show --vm my-vm --declared             # as declared now, applied or not
+agw env show --vm my-vm --resolve              # resolves secrets through the active source chain
 ```
 
-A value a feature emitted shows the feature beside its scope, as `agent (feature/azure)`. See
-[Features](../docs/guides/features.md#emitted-environment).
+Each row names the scope that supplies the variable and where it comes from, the template or
+instance that declares it or the feature that emitted it, and marks a pending change. The list below
+the table gives every scope's status, with its added, changed and removed variables and the command
+that applies them. Without `--resolve`, a secret shows as `<from secret: name>`.
+
+A value a feature emitted shows the feature as its source, such as `feature/azure`. `--declared`
+leaves emitted values out. See [Features](../docs/guides/features.md#emitted-environment).
 
 (The flag was formerly spelled `--reveal-secrets`; it was renamed to `--resolve` as a breaking
 change, the old spelling no longer works.)

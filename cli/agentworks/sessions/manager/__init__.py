@@ -25,6 +25,12 @@ from ._delete import (
     delete_session as delete_session,
 )
 from ._env import (
+    _check_session_env as _check_session_env,
+)
+from ._env import (
+    _compose_session_env as _compose_session_env,
+)
+from ._env import (
     _display_harness_integration as _display_harness_integration,
 )
 from ._env import (
@@ -34,25 +40,13 @@ from ._env import (
     _display_registry as _display_registry,
 )
 from ._env import (
-    _resolve_session_env as _resolve_session_env,
-)
-from ._env import (
-    _resolve_session_env_scopes as _resolve_session_env_scopes,
-)
-from ._env import (
-    _resolve_template as _resolve_template,
+    _resolve_layered_template as _resolve_layered_template,
 )
 from ._env import (
     _run_session_features as _run_session_features,
 )
 from ._env import (
     _session_context_values as _session_context_values,
-)
-from ._env import (
-    _session_secret_target as _session_secret_target,
-)
-from ._env import (
-    _session_secret_target_pre_create as _session_secret_target_pre_create,
 )
 from ._intent import (
     accept_session_runtime_state as accept_session_runtime_state,
@@ -237,9 +231,7 @@ __all__ = [
     "ensure_pids_batch",
     "filter_sessions",
     "_ensure_pid",
-    "_resolve_template",
-    "_session_secret_target",
-    "_session_secret_target_pre_create",
+    "_resolve_layered_template",
     "_require_workspace",
 ]
 
@@ -267,6 +259,9 @@ from ._runtime import (
 )
 from ._runtime import (
     prepare_session_stop as prepare_session_stop,
+)
+from ._runtime import (
+    require_launch_emission_readable as require_launch_emission_readable,
 )
 from ._runtime import (
     require_launch_inputs_unchanged as require_launch_inputs_unchanged,

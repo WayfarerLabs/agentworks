@@ -1,6 +1,6 @@
 # Features: locked
 
-2026-12-29: The effort is complete. Its PRs:
+2026-12-31: The effort is complete. Its PRs:
 
 - the SDD, [#1031](https://github.com/WayfarerLabs/agentworks/pull/1031);
 - the refactor, [#1032](https://github.com/WayfarerLabs/agentworks/pull/1032);
@@ -22,6 +22,11 @@ The `feature` capability kind, with vm, user, workspace and session facets, as t
 describe. A feature can take private env and files for its run, keep files at a VM's or user's
 scope, and emit env and hints. `feature/azure` is the first: it installs the Azure CLI on the VM and
 signs each user in as a service principal, with a secret or a certificate.
+
+[#1100](https://github.com/WayfarerLabs/agentworks/pull/1100), from the declarative env effort,
+merged on 2026-12-31, just before this closeout. It replaced the composition code that
+`emission-lld.md` describes, so read that part as history; the guide and the feature README describe
+the current behavior. This effort's live reports predate that change.
 
 Four pieces have no shipped user yet: private files, emitted env that names a secret, and the
 workspace and session facets. The operator accepted the first two on that basis on 2026-12-25.

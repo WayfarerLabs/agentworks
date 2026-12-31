@@ -1,11 +1,44 @@
 # Phasing
 
 - Status: Active sequencing
-- Last updated: 2026-09-06
+- Last updated: 2026-12-27
 
 This document records only ordering: the dependency structure that forces the sequence, the waves,
 and the release mapping. What each wave builds is defined by `target-state.md`; where the system
 stands is `current-state.md`; per-effort status is `child-sdds.md`.
+
+## Remaining order (2026-12-27)
+
+`target-state.md`'s remaining scope says what each effort delivers. This is their order. It replaces
+waves 5 through 8 below, which stay as the record of the earlier plan.
+
+```text
+features ------------------> declarative env --> verified stop, step 1 --> server session operations
+verified stop, step 1 -----> verified stop, step 2
+verified stop, step 1 -----> transcripts on the VM, then harness status
+harness status ------------> server reports it to other products
+client-server design ------> external plugin API
+harness status design -----> external plugin API
+all of the above ----------> closeout ----------> saga lock
+```
+
+The first line is about code that merges into the session launch path, not about design or testing.
+The [run contract](run-contract.md) says why, and settles what the efforts share.
+
+- **Three tracks run at once:** features with declarative env, verified stop with transcripts, and
+  client-server.
+- **Verified stop starts with a test on real Claude Code and Codex sessions.** The spike used
+  synthetic processes, and Claude's shared background daemon may tie one session's conversation to
+  another's processes. This is the cheapest way to learn something that could change the design, so
+  it is the first thing to run on live VMs.
+- **Transcripts live on the VM first.** The server collects them once it exists.
+- **Client-server has accepted requirements and a draft architecture.** Its first slice proves the
+  design before other work builds on it.
+- **The plugin API comes last of the six.** Client-server adds a resource kind and a secret backend,
+  and harness status adds to the harness integration contract. Publishing the contract waits for
+  those designs, not for their full delivery. Plugins keep running where operations run: on the
+  server for a served install.
+- **Closeout is last,** because its security review covers everything above as one attack surface.
 
 ## Dependency structure
 
@@ -57,6 +90,9 @@ Two things this graph deliberately does not serialize:
   features, integrations), attachments at every ownership point, applied state, one vertical
   integration proving create/reinit semantics, workspace create-time materialization, upstream
   prerequisite reporting without implicit remediation, and the Claude template-field migration.
+- **Waves 5 through 8 as first planned.** Replaced on 2026-12-27 by the remaining order above.
+  Transcripts continue wave 5, and the external plugin API continues wave 8. Wave 6's artifacts
+  shipped; its distiller, and all of wave 7, left the saga.
 - **Wave 5: observability phase 1 (may start alongside waves 2 through 4; its input-interception
   investigation runs first and decides whether the rest waits for transport-take2, see the waves 5
   and 7 ruling in `target-state.md`).** Event vocabulary and session/run identity, session-level PTY
@@ -72,20 +108,21 @@ Two things this graph deliberately does not serialize:
 - **Wave 7: structured control (waits for transport-take2 only if wave 5's investigation finds that
   observability needs a VM-side wrapper; see the waves 5 and 7 ruling in `target-state.md`).**
   Observability phase 2 (validated intents, ACP projection, stale-decision rejection).
-- **Closeout wave (gates the saga lock; operator ruling, 2026-08-06):** after the waves complete and
-  before the saga locks, one comprehensive review of everything the saga changed, in strict priority
-  order: (1) security above all, reviewing the accumulated whole as one attack surface (the
-  trust-based integration discipline, the gated graph projection and guide content channel,
-  secret-source resolution, the event stream) rather than per-change; (2) test consolidation and
-  removal, with the working assumption that the accreted unit-test estate can be cut in half, maybe
-  more, without sacrificing any coverage or quality (the pre-0.14 simplification pass does this
-  early, so what remains here is a verification sweep rather than the trim itself); (3) code
-  cleanup: file-size limits, vestigial code removal, package renaming and refactoring left behind by
-  the waves' moves, and an SDD tombstoning sweep (operator ruling, 2026-08-08): superseded SDDs'
-  contents are deleted down to their `locked.md` tombstones per the sdd skill, with
-  `2026-07-01-resource-manifests` the first identified candidate (its lockfile already carries the
-  supersession record) and individual SDDs tombstoned earlier whenever reading them actively
-  misleads. Findings are fixed before the saga locks.
+- **Closeout wave (gates the saga lock; operator ruling, 2026-08-06; item 2, the test trim, moved to
+  the standing simplification loop on 2026-12-27):** after the waves complete and before the saga
+  locks, one comprehensive review of everything the saga changed, in strict priority order: (1)
+  security above all, reviewing the accumulated whole as one attack surface (the trust-based
+  integration discipline, the gated graph projection and guide content channel, secret-source
+  resolution, the event stream) rather than per-change; (2) test consolidation and removal, with the
+  working assumption that the accreted unit-test estate can be cut in half, maybe more, without
+  sacrificing any coverage or quality (the pre-0.14 simplification pass does this early, so what
+  remains here is a verification sweep rather than the trim itself); (3) code cleanup: file-size
+  limits, vestigial code removal, package renaming and refactoring left behind by the waves' moves,
+  and an SDD tombstoning sweep (operator ruling, 2026-08-08): superseded SDDs' contents are deleted
+  down to their `locked.md` tombstones per the sdd skill, with `2026-07-01-resource-manifests` the
+  first identified candidate (its lockfile already carries the supersession record) and individual
+  SDDs tombstoned earlier whenever reading them actively misleads. Findings are fixed before the
+  saga locks.
 - **Wave 8: external plugin API.** Registration conformance, discovery, namespacing, versioning, and
   the distribution-trust model, promised publicly only once the internal contracts survive
   first-party use.
@@ -254,5 +291,5 @@ off whenever bandwidth allows, on its own merits and its own schedule.
 
 ## Open ordering decisions
 
-1. **Observability parallelism.** Whether wave 5 truly runs alongside waves 2 through 4 is a
-   bandwidth call, not a dependency call. The design track's contract work keeps the option open.
+1. **Instructions.** Whether sending predefined messages to a stopped session joins the saga, and
+   when its safety test runs. It would follow harness status and the server's scoped keys.

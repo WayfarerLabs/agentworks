@@ -180,7 +180,9 @@ def _execute_locked(
                 ),
             )
         )
-        require_unchanged("session", target.name, frozenset(target.secret_names), names)
+        # A VM or agent reinit may rewrite what the ancestors' features emit meanwhile. The launch composes
+        # what they emit now, so it refuses only when it needs a secret the batch did not resolve.
+        require_unchanged("session", target.name, frozenset(), names - frozenset(target.secret_names))
         sessions.validate_session_values(prepared, values)
         cancellation.checkpoint()
         with vms.operation_log(target.vm.name, f"session-{operation}", redactions=tuple(values.values())) as log:

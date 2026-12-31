@@ -14,12 +14,14 @@ from agentworks.native_locks import LockRequest, native_locks
 from agentworks.native_locks.rows import agent_account_entity
 from agentworks.orchestration.secrets import ScopedSecrets, secret_declarations, secret_union
 from agentworks.recheck import (
+    OwnerLayers,
     agent_fields,
     layer_inputs,
     require_layers_unchanged,
     require_request_unchanged,
     require_unchanged,
     require_vm_unchanged,
+    stored_env,
 )
 
 from ._common import _require_vm, agent_scope
@@ -35,7 +37,9 @@ if TYPE_CHECKING:
     from agentworks.capabilities.base import OperationScope
     from agentworks.config import Config
     from agentworks.db import AgentRow, Database, DesiredOverlayRecord, VMRow
+    from agentworks.db.instance_state import StoredPayload
     from agentworks.declared_files.prepare import FilesPlan, PreparedFiles
+    from agentworks.env.applied import ScopeTable
     from agentworks.execution.access import VMAccess
     from agentworks.instance_specs import InstanceOverlay, OverlayOutcome
     from agentworks.manifests import ManifestSet
@@ -43,6 +47,7 @@ if TYPE_CHECKING:
     from agentworks.orchestration.node import Node
     from agentworks.owner_setup.lifecycle import OwnerSetupPlan
     from agentworks.owner_setup.outcomes import AppliedSetup, SetupFailure
+    from agentworks.recheck import LayerInputs
     from agentworks.resources.declaration_inputs import DeclarationInputs
     from agentworks.resources.registry import Registry
     from agentworks.secrets.base import SecretDecl
@@ -54,8 +59,9 @@ if TYPE_CHECKING:
 class ReinitCandidate:
     """Read-only candidate belonging to its preparing flow, not a worker input.
 
-    ``files`` plans the agent's declared files from ``template`` and its
-    layers; a flow captures its sources after :func:`prepare_setup`.
+    ``files`` plans the agent's declared files and ``env`` the table it
+    applies, both from ``template`` and its layers; a flow captures the files'
+    sources after :func:`prepare_setup`.
     """
 
     agent: AgentRow
@@ -63,8 +69,9 @@ class ReinitCandidate:
     registry: Registry
     template: ResolvedAgentTemplate
     files: FilesPlan
+    env: ScopeTable
     request: LockRequest
-    declaration: tuple[object, ...]
+    declaration: tuple[str | None, DesiredOverlayRecord | None]
     original_overlay: DesiredOverlayRecord | None
     candidate_overlay: InstanceOverlay[BaseModel] | None
     parsed_overlay: InstanceOverlay[BaseModel] | None
@@ -82,7 +89,7 @@ class ReinitSetup:
     template_node: AgentTemplateNode
     nodes: tuple[Node, ...]
     scope: OperationScope
-    layers: tuple[object, ...] | None
+    layers: LayerInputs
     plan: OwnerSetupPlan | None
     secrets: tuple[SecretDecl, ...]
     """Every secret the setup needs, each once, in the order it is asked for."""
@@ -96,10 +103,12 @@ class ReinitSetup:
 class ReinitExecution:
     failures: tuple[SetupFailure, ...]
     applied: AppliedSetup | None
-    converted_overlay: DesiredOverlayRecord | None = None
+    converted_overlay: DesiredOverlayRecord | None
+    env: StoredPayload | None
+    """The ``env`` record this setup wrote, as stored."""
 
 
-def declaration(db: Database, name: str) -> tuple[object, ...]:
+def declaration(db: Database, name: str) -> tuple[str | None, DesiredOverlayRecord | None]:
     """Capture the selected binding and stored overlay, without accepting either."""
     agent = db.get_agent(name)
     return (None if agent is None else agent.template, db.instance_state.get_desired_overlay("agent", name))
@@ -118,6 +127,7 @@ def prepare_candidate(
     from agentworks.agents.templates import resolve_template_with_provenance
     from agentworks.bootstrap import load_request_registry
     from agentworks.declared_files.prepare import files_plan
+    from agentworks.env.applied import planned_table
     from agentworks.instance_specs import ensure_effective_references_enabled
     from agentworks.manifests import RESOURCES_DIRNAME, load_manifests
     from agentworks.resources.access import ensure_recipe_enabled
@@ -178,6 +188,7 @@ def prepare_candidate(
         registry,
         layered.value,
         files,
+        planned_table(layered),
         agent_reinit_request(db, agent),
         saved,
         original,
@@ -217,33 +228,40 @@ def accept_candidate(db: Database, candidate: ReinitCandidate) -> tuple[ReinitCa
 def prepare_setup(db: Database, config: Config, candidate: ReinitCandidate) -> ReinitSetup:
     """Build this flow's local graph and source-free required-name footprint."""
     from agentworks.agents.nodes import agent_template_node, live_agent_node
+    from agentworks.env.applied import applied_scopes
     from agentworks.orchestration.walk import walk
-    from agentworks.owner_setup.lifecycle import prepare_agent_setup
+    from agentworks.owner_setup.lifecycle import needs_setup, prepare_agent_setup
     from agentworks.vms.nodes import live_vm_node
 
+    agent, vm, registry = candidate.agent, candidate.vm, candidate.registry
+    node = live_vm_node(db, config, registry, vm)
+    template = agent_template_node(registry, candidate.template)
+    nodes = walk(live_agent_node(agent, node), template)
     with db.snapshot():
-        agent, vm, registry = candidate.agent, candidate.vm, candidate.registry
-        node = live_vm_node(db, config, registry, vm)
-        template = agent_template_node(registry, candidate.template)
-        nodes = walk(live_agent_node(agent, node), template)
-        plan = prepare_agent_setup(db, registry, vm=vm, name=agent.name, template=candidate.template)
-        secrets: dict[str, SecretDecl] = {}
-        for decl in (
-            *secret_declarations(secret_union(nodes), registry),
-            *(() if plan is None else plan.secret_declarations(registry)),
-            *secret_declarations(candidate.files.secret_names, registry),
-        ):
-            secrets.setdefault(decl.name, decl)
-        return ReinitSetup(
-            candidate,
-            node,
-            template,
-            nodes,
-            agent_scope(db, agent.vm_name, agent.name),
-            layer_inputs(db, vm, agent=agent),
-            plan,
-            tuple(secrets.values()),
+        layers = layer_inputs(db, vm, agent=agent)
+        scopes = (
+            applied_scopes(db, registry, vm, applying={"agent": candidate.env})
+            if needs_setup(db, "agent", agent.name, candidate.template)
+            else None
         )
+    plan = prepare_agent_setup(db, registry, vm=vm, name=agent.name, template=candidate.template, scopes=scopes)
+    secrets: dict[str, SecretDecl] = {}
+    for decl in (
+        *secret_declarations(secret_union(nodes), registry),
+        *(() if plan is None else plan.secret_declarations(registry)),
+        *secret_declarations(candidate.files.secret_names, registry),
+    ):
+        secrets.setdefault(decl.name, decl)
+    return ReinitSetup(
+        candidate,
+        node,
+        template,
+        nodes,
+        agent_scope(db, agent.vm_name, agent.name),
+        layers,
+        plan,
+        tuple(secrets.values()),
+    )
 
 
 def validate_setup(db: Database, config: Config, setup: ReinitSetup) -> None:
@@ -259,17 +277,19 @@ def validate_setup(db: Database, config: Config, setup: ReinitSetup) -> None:
 
 
 def validate_completion(db: Database, config: Config, setup: ReinitSetup, execution: ReinitExecution) -> None:
-    """Retain incarnation/layer fences without rejecting legitimate late join-only grants."""
+    """Retain incarnation/layer fences without rejecting legitimate late join-only grants.
+
+    The agent's own layers are compared with what this setup wrote: its
+    ``env`` record, and its converted overlay if any.
+    """
     candidate = setup.candidate
     agent = candidate.agent
     require_vm_unchanged(db, candidate.vm)
     require_unchanged("agent", agent.name, agent_fields(agent), agent_fields(db.get_agent(agent.name)))
     expected = candidate.declaration
-    layers = setup.layers
     if execution.converted_overlay is not None:
         expected = (agent.template, execution.converted_overlay)
-        if layers is not None:
-            layers = (*layers[:2], (agent.template, execution.converted_overlay))
+    layers = setup.layers._replace(agent=OwnerLayers(*expected, execution.env))
     require_unchanged("agent", agent.name, expected, declaration(db, agent.name))
     require_layers_unchanged(db, "agent", agent.name, layers, vm_name=candidate.vm.name, agent_name=agent.name)
     require_declaration_inputs_unchanged(db, config, candidate)
@@ -300,10 +320,12 @@ def execute_setup(
 
     ``declared_files`` are the candidate's planned files with their sources
     captured; each change to them is recorded as it is made, so a failure
-    keeps the changes before it.
+    keeps the changes before it. The ``env`` record is written first, since
+    applying it needs nothing of the guest.
     """
     from agentworks.agents.initializer import create_agent_on_vm
     from agentworks.capabilities.base import RunContext
+    from agentworks.env.record import EnvRecord, write_env
     from agentworks.git_credentials import credential_requests
     from agentworks.owner_setup.lifecycle import (
         apply_agent_setup,
@@ -333,6 +355,9 @@ def execute_setup(
     plans = () if setup.plan is None else (setup.plan,)
     require_prepared_setup(db, "agent", name, ("agent",), plans)
     require_setup_secrets_resolved(db, vm, setup.plan, values)
+    with db.transaction():
+        write_env(db, "agent", name, EnvRecord({"agent": candidate.env.entries}), operation="agent-reinit")
+        env = stored_env(db, "agent", name)
     withdraw_outdated_emissions(db, registry, plans, operation="agent-reinit")
     failures: list[SetupFailure] = []
     applied = None
@@ -403,7 +428,7 @@ def execute_setup(
             entity_name=name,
             hint=f"Operation log: {log.display_path}",
         ) from error
-    return ReinitExecution(tuple(failures), applied, converted)
+    return ReinitExecution(tuple(failures), applied, converted, env)
 
 
 def _replay_grants(db: Database, config: Config, setup: ReinitSetup, *, held: NativeLockSet, log: InitLog) -> None:

@@ -22,6 +22,11 @@ _NAMES = frozenset(
 )
 
 
+def escape_literal(text: str) -> str:
+    """``text`` as input :func:`render_template` turns back into it exactly, whatever placeholder it spells."""
+    return text.replace(_PREFIX, _ESCAPE)
+
+
 def context_values(
     *,
     vm_name: str,

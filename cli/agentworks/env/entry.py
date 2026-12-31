@@ -5,8 +5,9 @@ from __future__ import annotations
 import re
 from typing import TYPE_CHECKING, Annotated, ClassVar, Final
 
-from pydantic import AfterValidator, ConfigDict
+from pydantic import AfterValidator, ConfigDict, field_validator
 
+from agentworks.interpolation import escape_literal
 from agentworks.schema import (
     AgwModel,
     AgwRootModel,
@@ -47,6 +48,16 @@ class PlaintextEnvEntry(AgwModel):
     """The plaintext value to export. Supports ${agw:NAME} references to the
     consuming invocation's managed context, such as ${agw:user_home_dir}.
     Use $${agw:NAME} to preserve a literal reference."""
+
+    @field_validator("value")
+    @classmethod
+    def _encodable(cls, value: str) -> str:
+        """YAML can spell a lone surrogate, which the applied ``env`` record cannot store."""
+        try:
+            value.encode()
+        except UnicodeEncodeError:
+            raise ValueError("an env value must be text that UTF-8 can encode") from None
+        return value
 
 
 class SecretEnvEntry(AgwModel):
@@ -130,6 +141,19 @@ class EnvEntry(
             for reference in extract_references(type(self), self.model_dump())
             if reference.kind == SECRET_KIND_NAME
         ]
+
+
+type EmittedValue = str | SecretEnvEntry
+"""What a feature emitted for one variable: a literal value, or the name of a secret whose current value it takes."""
+
+
+def emitted_entry(value: EmittedValue) -> EnvEntry:
+    """An emitted value as an entry like any other.
+
+    A literal is never interpolated, so its entry escapes any placeholder it
+    spells and renders back to the value.
+    """
+    return EnvEntry(value if isinstance(value, SecretEnvEntry) else PlaintextEnvEntry(value=escape_literal(value)))
 
 
 EnvTable = dict[EnvVarName, Annotated[EnvEntry, MergeStrategy.REPLACE]]

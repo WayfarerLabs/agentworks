@@ -19,7 +19,6 @@ from agentworks.capabilities.feature.setup import (
 from agentworks.capabilities.harness_integration.kinds import HarnessIntegrationEntry
 from agentworks.env.entry import EnvEntry, SecretEnvEntry
 from agentworks.env.identity import LAUNCH_IDENTITY_ENV, ResourceContext
-from agentworks.env.merge import EmittedEnv
 from agentworks.errors import ConfigError, ExternalError, StateError
 from agentworks.execution.envelope import MAX_STRING_BYTES
 from agentworks.feature_setup.emission import accepted_emission
@@ -32,15 +31,15 @@ from agentworks.owner_setup.outcomes import Redactor, SetupFailure
 from agentworks.resources.graph import DisabledMark
 from agentworks.resources.registry import Registry
 from agentworks.schema import CapabilityConfig
+from agentworks.secrets import SecretTarget
 from agentworks.secrets.base import SecretDecl
 from tests.feature_fixtures import DoubleConfig, DoubleFeature, doubles, operations
 from tests.nested_locks_support import run_feature_setup_held
-from tests.secret_target_support import authored_target
 from tests.vm_access_support import Admin, RecordingVMAccess
 
 if TYPE_CHECKING:
     from agentworks.db import Database
-    from agentworks.feature_setup.model import FeatureComponent
+    from agentworks.feature_setup.model import EmittedByComponent, FeatureComponent
 
 __all__ = ["doubles"]
 
@@ -84,9 +83,9 @@ class Case:
         self.vm = db.get_vm("box") or db.insert_vm("box", site="local", hostname="box", admin_username="admin")
         self.access = RecordingVMAccess([], Admin())
         self.context = ResourceContext(vm_name="box", platform="fixture", site="local", user="worker")
-        self.target = authored_target(vm=_env(SCOPE="scope-value", SCOPE_SECRET={"secret": "scope-secret"}))
+        self.target = SecretTarget(vm=_env(SCOPE="scope-value", SCOPE_SECRET={"secret": "scope-secret"}))
         self.failures: list[SetupFailure] = []
-        self.ancestors = EmittedEnv()
+        self.ancestors: EmittedByComponent = {}
 
     def inputs(self, activations: dict[str, CapabilityConfig]) -> FeatureInputs:
         return FeatureInputs(self.kind, "owner", self.component, activations, self.target)  # type: ignore[arg-type]
@@ -327,7 +326,7 @@ def test_emitted_env_is_stored_and_reaches_only_the_features_declared_after(case
 
 @pytest.mark.parametrize("component", ["admin", "agent", "workspace"])
 def test_env_emitted_on_the_vm_reaches_an_inner_owners_features_until_one_emits_the_name(case: Case) -> None:
-    case.ancestors = EmittedEnv(vm={"OUTER": "from-vm"})
+    case.ancestors = {"vm": {"OUTER": "from-vm"}}
     case.run(_activations(double={"emit_env": {"OUTER": "inner"}}, second={}))
     seen = _environments()
     assert seen["double"]["OUTER"] == "from-vm"

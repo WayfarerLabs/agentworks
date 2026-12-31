@@ -9,12 +9,14 @@ imperative ``vms.manager.ensure_active`` / ``keep_active`` pair carried.
 from __future__ import annotations
 
 import contextlib
+import traceback
 from typing import TYPE_CHECKING
 
 import pytest
 
-from agentworks.errors import StateError
+from agentworks.errors import ExternalError, StateError
 from agentworks.orchestration.activation import activation_gate, ensure_active
+from tests.secret_support import SECRET
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Iterator
@@ -127,6 +129,19 @@ def test_operator_stopped_refusal_propagates_from_the_node() -> None:
     assert "start" not in target.events
 
 
+@pytest.mark.parametrize("step", ["observed_stopped", "auto_start"])
+def test_a_failed_power_op_shows_no_gate_secret(monkeypatch: pytest.MonkeyPatch, step: str) -> None:
+    target = _Target(stopped=True, refs=("proxmox-token",))
+
+    def fail(gate_secrets: SecretReader) -> None:
+        raise RuntimeError(f"failure-sentinel {gate_secrets.get('proxmox-token')}")
+
+    monkeypatch.setattr(target, step, fail)
+    with pytest.raises(ExternalError, match="failure-sentinel") as caught:
+        ensure_active(target, _resolver({"proxmox-token": SECRET}, []))
+    assert SECRET not in "".join(traceback.format_exception(caught.value))
+
+
 def test_gate_span_opens_after_convergence_and_closes_on_success() -> None:
     target = _Target(stopped=True, refs=())
     with activation_gate(target, _resolver({}, [])) as values:
@@ -163,7 +178,7 @@ def test_gate_reader_is_scoped_to_declared_gate_secrets() -> None:
 
     target = _Greedy(refs=("proxmox-token",))
     with pytest.raises(StateError, match="not declared"):
-        ensure_active(target, _resolver({"proxmox-token": "t"}, []))
+        ensure_active(target, _resolver({"proxmox-token": "tok-value"}, []))
 
 
 def test_auto_start_reads_only_the_gate_secrets_and_resolves_nothing_more() -> None:
@@ -178,5 +193,5 @@ def test_auto_start_reads_only_the_gate_secrets_and_resolves_nothing_more() -> N
     log: list[str] = []
     target = _Greedy(stopped=True, refs=("proxmox-token",))
     with pytest.raises(StateError, match="not declared"):
-        ensure_active(target, _resolver({"proxmox-token": "t", "tailscale-auth-key": "ts"}, log))
+        ensure_active(target, _resolver({"proxmox-token": "tok-value", "tailscale-auth-key": "ts"}, log))
     assert log == ["resolve:proxmox-token"]
