@@ -44,12 +44,12 @@ its scope's layers, with every `AGENTWORKS_*` name removed and core's identity v
 engines build their invocations' `environment` with it, from the same `SecretTarget`, so a feature
 and a harness integration of one owner see the same scope env.
 
-A plan's `SecretTarget` carries what the owner's ancestors have emitted, so the secrets those
-entries name are collected. The owner's own previous emission is left out, both as a source of
-secrets and in deciding which entry wins: the operation replaces it, and a secret it still names may
-be gone. For the same reason the admin's plan leaves out the VM's, which the same reinit replaces
-first. What the owner's features emit in this run can name only their activations' secrets, which
-the plan registers.
+A plan's `SecretTarget` holds the scope's authored env and, apart from it, the secrets that its
+ancestors' emitted entries name (`handed_on`), so those are collected and no declaration changes.
+The owner's own previous emission is left out, both as a source of secrets and in deciding which
+entry wins: the operation replaces it, and a secret it still names may be gone. For the same reason
+the admin's plan leaves out the VM's, which the same reinit replaces first. What the owner's
+features emit in this run can name only their activations' secrets, which the plan registers.
 
 ## Lifecycle
 
@@ -59,6 +59,10 @@ before its single secret-resolution boundary. Each returns an `OwnerSetupPlan` p
 holds the feature engine's inputs, the harness engine's inputs, or both; a part is absent when that
 engine has no activation, no declared artifact and no prior record for the component. The command
 registers the plan's secrets with its resolver, so they join that resolution.
+
+An agent's or a workspace's setup also composes the VM's applied `env`. Its command reads that
+itself, with the layers it compares again under its lock set, and passes it to `prepare_*` as
+`scopes`. It asks `needs_setup` first, so an owner with no setup to run does not read it.
 
 Under the lock set it holds, and before it changes the owner on the VM, the command calls
 `require_prepared_setup`, which refuses if setup records appeared for a part the plan skipped. An

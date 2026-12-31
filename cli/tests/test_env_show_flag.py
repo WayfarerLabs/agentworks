@@ -35,11 +35,11 @@ def _strip_ansi(text: str) -> str:
 @pytest.fixture()
 def captured_show_env(monkeypatch: pytest.MonkeyPatch) -> Iterator[dict[str, Any]]:
     """Mock the service layer so the command runs without DB/config/context,
-    capturing the ``reveal_secrets`` value the CLI passes through."""
+    capturing the flags the CLI passes through."""
     captured: dict[str, Any] = {}
 
-    def _fake_show_env(*_args: object, reveal_secrets: bool = False, **_kw: object) -> None:
-        captured["reveal_secrets"] = reveal_secrets
+    def _fake_show_env(*_args: object, reveal_secrets: bool, declared: bool, **_kw: object) -> None:
+        captured.update(reveal_secrets=reveal_secrets, declared=declared)
 
     monkeypatch.setattr("agentworks.cli.commands.env.get_db", lambda: object())
     monkeypatch.setattr("agentworks.config.load_config", lambda: object())
@@ -78,3 +78,10 @@ def test_help_shows_resolve() -> None:
     plain = _strip_ansi(result.output)
     assert "--resolve" in plain
     assert "--reveal-secrets" not in plain
+
+
+def test_declared_flag_asks_for_the_declared_env(captured_show_env: dict[str, Any]) -> None:
+    for flags, declared in (([], False), (["--declared"], True)):
+        result = CliRunner().invoke(app, ["env", "show", "--vm", "x", *flags])
+        assert result.exit_code == 0, result.output
+        assert captured_show_env["declared"] is declared

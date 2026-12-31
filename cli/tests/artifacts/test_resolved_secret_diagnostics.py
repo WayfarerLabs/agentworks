@@ -14,9 +14,9 @@ from agentworks.artifacts.native.probe import probe_native
 from agentworks.errors import ExternalError
 from agentworks.execution.oplog import OperationLogFile
 from agentworks.execution.results import Completed, Result
+from agentworks.secrets import SecretTarget
 from tests.owner_setup_support import harness_plan
 from tests.reachable_data_support import reachable_data
-from tests.secret_target_support import authored_target
 from tests.vm_access_support import Admin, RecordingVMAccess
 
 
@@ -68,7 +68,7 @@ def test_actual_session_delivery_caller_redacts_probe_failures(delivery, monkeyp
         agent_name="worker",
         access=access,
         environment={"TOKEN": secret},
-        secret_target=authored_target(vm={}),
+        secret_target=SecretTarget(vm={}),
         linux_user="worker",
         declared=CapturedArtifacts("c" * 64, group),
         emitted_hints=(),
@@ -136,7 +136,7 @@ def test_logger_only_secret_is_removed_from_setup_probe_diagnostics(
         db,
         Mock(),
         Mock(),
-        plan=harness_plan(SetupInputs("agent", "agent", "agent", {}, authored_target(vm={}))),
+        plan=harness_plan(SetupInputs("agent", "agent", "agent", {}, SecretTarget(vm={}))),
         vm=db.insert_vm("vm", "site", "host"),
         username="worker",
         values={"TOKEN": "resolved-value"},
@@ -194,7 +194,7 @@ def test_a_session_start_context_holds_no_secret_outside_its_owner_s_environment
         agent_name="worker",
         access=RecordingVMAccess([], Admin()),
         environment={"OWNER_VALUE": environment},
-        secret_target=authored_target(vm={}),
+        secret_target=SecretTarget(vm={}),
         linux_user="worker",
         declared=CapturedArtifacts("c" * 64, ArtifactGroup(ArtifactOwner("session", "session", "fixture"))),
         emitted_hints=(),

@@ -27,9 +27,9 @@ from agentworks.workspaces.guest import addressable_workspace_path
 if TYPE_CHECKING:
     from collections.abc import Iterable
 
+    from agentworks.applied_set import ProvisionedScope
     from agentworks.apt import AptSourceEntry
     from agentworks.db import AgentRow, Database, VMRow, WorkspaceRow
-    from agentworks.declared_files.record import FilesComponent
 
 
 @dataclass(frozen=True)
@@ -46,7 +46,7 @@ class FilesPlace:
     identity.
     """
 
-    component: FilesComponent
+    component: ProvisionedScope
     root: str
     owner: str
     group: str | None
@@ -102,7 +102,7 @@ def vm_place(
     return FilesPlace("vm", "/", "root", "root", True, tuple(dict.fromkeys(forbidden)))
 
 
-def account_place(component: FilesComponent, username: str, *, dotfiles_destination: str | None) -> FilesPlace:
+def account_place(component: ProvisionedScope, username: str, *, dotfiles_destination: str | None) -> FilesPlace:
     """The admin's or an agent's place: its home, kept off what setup writes there and its dotfiles checkout.
 
     Its files are the account's, in its primary group as the VM's account

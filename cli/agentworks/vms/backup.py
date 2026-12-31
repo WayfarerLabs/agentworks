@@ -249,6 +249,7 @@ def canonicalize_applied_slice(record: AppliedStateSlice) -> VersionedPayload:
     from agentworks.artifacts.state import canonicalize_captures
     from agentworks.db import AppliedStateKey
     from agentworks.declared_files.record import canonicalize_files
+    from agentworks.env.record import canonicalize_env
     from agentworks.feature_setup.state import canonicalize_feature_setup
     from agentworks.harness_setup.state import canonicalize_native_setup
 
@@ -261,6 +262,8 @@ def canonicalize_applied_slice(record: AppliedStateSlice) -> VersionedPayload:
             return canonicalize_feature_setup(record)
         case AppliedStateKey.FILES:
             return canonicalize_files(record)
+        case AppliedStateKey.ENV:
+            return canonicalize_env(record)
         case AppliedStateKey.HARDWARE_PROVENANCE | AppliedStateKey.SSH_IDENTITY:
             return canonicalize_vm_applied_slice(record)
     assert_never(record.key)

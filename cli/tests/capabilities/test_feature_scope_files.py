@@ -32,11 +32,11 @@ from tests.orchestrated_fixtures import proxmox_site, write_operator_config
 if TYPE_CHECKING:
     from pathlib import Path
 
+    from agentworks.applied_set import ProvisionedScope
     from agentworks.capabilities.descriptor import Facet
     from agentworks.capabilities.feature import FeatureFacet
     from agentworks.db import Database
     from agentworks.declared_files.features import DeclaresFiles
-    from agentworks.declared_files.record import FilesComponent
     from agentworks.secrets.resolver import Resolver
     from tests.conftest import CapturedOutput
 
@@ -265,7 +265,7 @@ def test_a_vm_and_its_admin_read_as_current_with_their_features_files_and_pendin
     from agentworks.vms.templates import resolve_live_template as resolve_vm
 
     monkeypatch.setitem(SYSTEM_PLUGINS, "doubles", Plugin(name="doubles", capabilities={"feature": (DoubleFeature,)}))
-    kept: dict[FilesComponent, str] = {"vm": "/etc/tool/kept", "admin": ".config/kept"}
+    kept: dict[ProvisionedScope, str] = {"vm": "/etc/tool/kept", "admin": ".config/kept"}
 
     def registry(*, active: bool) -> Registry:
         features = {
@@ -297,7 +297,7 @@ def test_a_vm_and_its_admin_read_as_current_with_their_features_files_and_pendin
 
     vm = db.insert_vm("box", site="proxmox", hostname="box")
     active = registry(active=True)
-    declared: dict[FilesComponent, DeclaresFiles] = {
+    declared: dict[ProvisionedScope, DeclaresFiles] = {
         "vm": resolve_vm(db, active, "box", None),
         "admin": resolve_admin(db, active, "box", None),
     }

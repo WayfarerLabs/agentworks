@@ -39,8 +39,6 @@ from ._helpers import (
     _resolve_vm_admin_env_scopes,
     _resolve_workspace_for_vm,
     _vm_scope,
-    _vm_secret_target,
-    _VmAdminEnvScopes,
     operation_log,
     validate_slug,
 )
@@ -82,7 +80,6 @@ from .verification import VMConnectionVerification, verify_vm_connection
 
 __all__ = [
     "_SLUG_PROMPT",
-    "_VmAdminEnvScopes",
     "_await_tailnet",
     "_guard_incomplete_vm",
     "_human_bytes",
@@ -96,7 +93,6 @@ __all__ = [
     "_resolve_workspace_for_vm",
     "_tailscale_logout",
     "_vm_scope",
-    "_vm_secret_target",
     "_warned_tailscale_missing",
     "activate_vm_runtime",
     "execute_vm_stop",

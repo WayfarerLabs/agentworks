@@ -25,6 +25,7 @@ if TYPE_CHECKING:
     )
     from agentworks.db.instance_state import JsonObject, JsonValue
     from agentworks.declared_files.features import DeclaresFiles
+    from agentworks.env.applied import DeclaresEnv
     from agentworks.resources.access import ResourceIdentity
     from agentworks.resources.inheritance import LayeredResolution
     from agentworks.resources.registry import Registry
@@ -104,8 +105,8 @@ class ComparisonDifference:
 class InstanceComparison:
     """A comparison whose outcome is supported by available evidence.
 
-    ``remedy`` names the command that brings a drifted comparison back to a
-    match, where one command does.
+    ``remedy`` names the command that brings a comparison that drifted, or
+    was never recorded, to a match, where one command does.
     """
 
     key: str
@@ -284,9 +285,9 @@ def single_declaration_instance_state[T: BaseModel, R](
 ) -> InstanceStateDescription:
     """Collect one non-VM declaration slot from a singular DB inspection.
 
-    An agent's or a workspace's declared files are compared with their
-    record, for which ``registry`` binds the features that keep some of
-    them. A session declares none.
+    The declared ``env`` and ``files`` are each compared with the owner's
+    record of it. ``registry`` binds the features that keep some of an
+    agent's or a workspace's files; a session declares none.
     """
     from agentworks.declared_files.entry import project_file_texts
     from agentworks.errors import NotFoundError, StateError
@@ -408,17 +409,25 @@ def single_declaration_instance_state[T: BaseModel, R](
     )
 
     state = include_native_setup(include_feature_setup(state, inspection), inspection)
-    if instance_kind == "session":
-        return state
-    from agentworks.declared_files.inspection import include_declared_files
+    if instance_kind != "session":
+        from agentworks.declared_files.inspection import include_declared_files
 
-    return include_declared_files(
+        state = include_declared_files(
+            state,
+            inspection,
+            registry=registry,
+            owner_kind=instance_kind,
+            owner_name=instance_name,
+            declared={instance_kind: None if layered is None else cast("DeclaresFiles", layered.value)},
+        )
+    from agentworks.env.inspection import include_declared_env
+
+    return include_declared_env(
         state,
         inspection,
-        registry=registry,
         owner_kind=instance_kind,
         owner_name=instance_name,
-        declared={instance_kind: None if layered is None else cast("DeclaresFiles", layered.value)},
+        declared={instance_kind: None if layered is None else cast("DeclaresEnv", layered.value).env},
     )
 
 

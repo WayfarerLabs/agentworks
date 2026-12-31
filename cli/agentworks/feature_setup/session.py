@@ -54,6 +54,9 @@ class SessionEmission:
     environment: dict[str, str] = field(repr=False)
     """The launch env: the composed session env, resolved secrets included, with what the features emitted."""
 
+    names: frozenset[str]
+    """The env names whose value in :attr:`environment` a feature emitted, in place of any composed one."""
+
     hints: tuple[tuple[str, Mapping[str, str]], ...] = field(repr=False)
     """Each feature's emitted hints, in declaration order, for the session's artifact capture."""
 
@@ -139,7 +142,7 @@ def run_session_features(
         )
         if emitted.hints:
             hints.append((feature.name, emitted.hints))
-    return SessionEmission(environment, tuple(hints))
+    return SessionEmission(environment, frozenset(emitter).difference(authored), tuple(hints))
 
 
 def _reporter(feature: Feature, invocation: SessionFeatureInvocation) -> Callable[[str], None]:
