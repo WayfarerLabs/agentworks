@@ -1,9 +1,8 @@
 # Declarative env: low-level design
 
-Status: merged; implementation in progress. Builds on the accepted [FRD](./frd.md) and the
-[HLA](./hla.md). Code citations are `file:line` under `cli/agentworks/` at `867cf42bf`, whose code
-is `44da527f7`'s, unless a path says otherwise. Main has moved since, so the implementation checks
-each citation again.
+Status: implemented in #1100, which amended it to match the build. Builds on the accepted
+[FRD](./frd.md) and the [HLA](./hla.md). Code citations are `file:line` under `cli/agentworks/` at
+`867cf42bf`, whose code is `44da527f7`'s, unless a path says otherwise.
 
 ## 1. Modules
 

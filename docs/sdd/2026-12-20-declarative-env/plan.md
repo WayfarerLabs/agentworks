@@ -1,6 +1,6 @@
 # Declarative env: plan
 
-Status: the design is merged; the implementation is in progress. Tracks
+Status: complete and locked; see [`locked.md`](./locked.md). Tracks
 [#1054](https://github.com/WayfarerLabs/agentworks/issues/1054).
 
 ## Design
@@ -39,15 +39,14 @@ review finding is left undisposed, and the design PR is merged.
       instead, existing copies behave as before, and the PR is merged.
 - [x] Retire Windows backup's refusal for instance overlays, as the LLD's section 12 lists. Done
       when the export test runs on Windows in CI and the PR is merged.
-- [ ] Implement `env` as the HLA's Delivery section lists it, in one PR. Done when every row of the
+- [x] Implement `env` as the HLA's Delivery section lists it, in one PR. Done when every row of the
       LLD's test table passes, the collateral is updated, and the PR is merged.
-- [ ] Join the `env` that features emit to the applied reader, as the HLA's
+- [x] Join the `env` that features emit to the applied reader, as the HLA's
       [Other producers](./hla.md#other-producers) describes, in the same PR. Done when the LLD's row
       for it passes and the features and `env` documentation agree.
 
 ## Closeout
 
-- [ ] File an issue for 0.24.0 to remove the upgrade fallback (the operator's ruling), once the
+- [x] File an issue for 0.24.0 to remove the upgrade fallback (the operator's ruling), once the
       implementation merges.
-
-- [ ] Write `locked.md`.
+- [x] Write `locked.md`.
