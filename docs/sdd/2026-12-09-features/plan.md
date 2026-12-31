@@ -86,7 +86,8 @@ Done when the tree has no behavior difference, the suite and linters pass, and n
       `docs/guides/azure.md`, the kind and plugin enumerations the HLA lists, sample config
 - [x] ADR: the feature kind, one kind with facets, the private-input boundary, the retirement rule
 - [x] Draft PR opened (#1033), review dispositions recorded in its description
-- [ ] Live validation of the Azure sign-in on an authorized test bed, or the gap reported
+- [x] Live validation of the Azure sign-in on an authorized test bed, or the gap reported: run on
+      #1112 and #1129, with the gaps in [`locked.md`](locked.md)
 
 Done when an agent template activating `azure` signs that agent's `az` in during agent create and
 reinit and signs it out when the activation is removed; the test double proves each setup facet's
@@ -117,8 +118,8 @@ integration, a later session, exec and `agw env show`, and no owner reads as sta
 - [x] Tests per the LLD; guide updated
 - [x] Draft PR opened (#1035), review dispositions recorded in its description
 
-Done when the Azure hint reaches an agent's sessions through whichever harness integration that
-agent uses, and disappears when the activation is retired.
+Done when the Azure hint reaches an agent's sessions through any harness integration active on that
+agent, and disappears when the activation is retired.
 
 ## PR 6: Session facet
 
@@ -210,10 +211,11 @@ and is reported.
 
 ## Closeout
 
-- [ ] Follow-ons filed: typed upstream evidence; managed identity and federated-token Azure login;
-      other emitted artifact types; harness retirement as its own operation
-- [ ] The `next-steps` saga conflict reported to the operator for the saga lead
-- [ ] `locked.md`
+- [x] Follow-ons filed: typed upstream evidence (#1134); managed identity and federated-token Azure
+      login (#1098); other emitted artifact types (#1135); harness retirement as its own operation
+      (#1097)
+- [x] The `next-steps` saga conflict reported to the operator for the saga lead
+- [x] [`locked.md`](locked.md)
 
 ## Open questions
 

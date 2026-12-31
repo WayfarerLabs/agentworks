@@ -88,6 +88,13 @@ otherwise refuses to work after. The installer is downloaded whole before any
 of it runs: a pipe from ``curl`` would succeed when the download fails, since
 an empty script exits zero. Both streams are one, because the installer
 prints some of its own refusals on standard output.
+
+The script runs as root without a checksum, because Microsoft changes it
+without notice and a pinned one would break installs; ``apt`` checks the
+packages against Microsoft's key. Declaring the apt source through core's own
+support instead would make Agentworks choose the Debian release to use where
+Microsoft publishes nothing for the VM's own, and those steps only warn when
+they fail, where the feature needs an error.
 """
 _INSTALLER_DEADLINE = 600
 """Seconds the installer may take: two ``apt-get update`` runs, a few prerequisites and one large package."""

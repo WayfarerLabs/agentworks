@@ -26,6 +26,10 @@ another facet's effect (a user facet that uses what the VM facet installed) prob
 on the VM and reports a gap that names both repairs: activate the other facet, or rerun its owner's
 setup. Nothing lets one feature depend on another.
 
+A facet cannot read another facet's config or results directly
+([#1134](https://github.com/WayfarerLabs/agentworks/issues/1134)). Env an outer facet emits does
+reach it, and also reaches every workload in that scope.
+
 ## When Core Runs a Feature
 
 Core runs an owner's activated features inside the operation that owns it: VM create and reinit for

@@ -84,7 +84,8 @@ A session feature differs from the other facets in four ways:
 - **A failure refuses the launch.** The error names the feature and the session. A session being
   created is not created, and resources the same command created for it are removed as for any other
   failed create. On start and restart the session is left as it was, still running if it was
-  running.
+  running. When several sessions start as one batch, a session whose features cannot be prepared,
+  such as one whose plugin is disabled, stops the whole batch.
 - **Its secrets are resolved at every launch.** A secret named in a session feature's config or
   private `env` or `files` is asked for each time the session starts. Keep a long-lived secret in a
   `user` feature and use a session feature for short-lived ones.

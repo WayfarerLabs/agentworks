@@ -117,7 +117,8 @@ class FeatureEmission:
     composed below the authored env of the same scope, for later features,
     harness integrations, sessions and shells, and ``hints`` join the
     owner's captured artifacts. A session facet's emission is used for the
-    one launch it ran before and is not stored.
+    one launch it ran before: its ``env`` is not stored, and its ``hints``
+    are kept only in that session's captured artifacts.
     """
 
     env: Mapping[str, str | SecretEnvEntry] = field(default_factory=dict)
@@ -180,7 +181,7 @@ class Feature(Capability):
         Only the vm and user facets may keep files. The same config always
         returns the same files, and a ``secret`` entry names a secret that
         config references. Core calls this on the config without its private
-        ``env``, whose values are never kept at rest.
+        ``env`` and ``files``, whose values are never kept at rest.
         """
         return {}
 

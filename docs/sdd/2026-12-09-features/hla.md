@@ -185,10 +185,10 @@ at the scope regardless can already declare it there, where the facet inherits i
 
 ### Declarative env
 
-The declarative env design (`docs/sdd/2026-12-20-declarative-env/`, not yet on `main`) makes every
-scope compose from what it last applied, held as references. Emission already behaves that way: the
-feature record is written when the owner is applied, holds literals and secret names, and is read at
-each launch. Nothing here depends on that design landing first. Whichever lands second joins the two
+The declarative env design (`docs/sdd/2026-12-20-declarative-env/`) makes every scope compose from
+what it last applied, held as references. Emission already behaved that way: the feature record is
+written when the owner is applied, holds literals and secret names, and is read at each launch. The
+two were designed to land in either order. Declarative env landed second, in #1100, and joined them
 at the composition sites, keeping an emitted entry one step below an authored one of its scope.
 
 ## Emission
