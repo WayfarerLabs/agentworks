@@ -16,10 +16,13 @@ manifest. Use `agw resource sample secret-source` to start a source manifest and
 `agw resource explain secret` for declaration fields, including optional delivery encoding, and
 `agw resource sample secret` for a manifest to adapt.
 
-The optional `onepassword` plugin supplies the 1Password backend, and the `azure` plugin supplies
-Azure Key Vault. Enable the selected plugin, declare its source, and map each secret to that
-source's lookup. `agw resource explain secret-backend/onepassword` and
-`agw resource explain secret-backend/azure-keyvault` show the current fields. Use
+The optional `onepassword` plugin supplies the 1Password backend, the `azure` plugin supplies Azure
+Key Vault, and `macos-keychain` supplies native macOS file-keychain generic passwords. Enable the
+selected plugin, declare its source, and map each secret to that source's lookup.
+`agw resource explain secret-backend/onepassword` and
+`agw resource explain secret-backend/azure-keyvault` show the current fields.
+`agw resource explain secret-backend/macos-keychain` describes its explicit service/account lookup
+and optional keychain path; omission selects the native default, never the full search list. Use
 `agw guide show concept-azure` for Azure documentation links.
 
 Both `agw secret describe NAME` and `agw secret verify NAME...` default to no operator impact. A
@@ -29,6 +32,12 @@ by the operator's instruction, and state the possible prompt, biometric, app, br
 renewed-authentication effect first. The flag permits backend-classified operator action and makes
 the answer definitive; it never returns the value. If declined, keep the no-impact result and do not
 inspect the sources broadly.
+
+For macOS Keychain, allowed preview and resolution can unlock a keychain or persist an access grant
+for the executing Python interpreter, potentially allowing other scripts using it. Ending the
+operation does not undo grants or lock a shared keychain again. Zero-impact preview suppresses
+native UI and can remain indeterminate. This backend reads traditional file-keychain generic
+passwords; Apple Passwords, iCloud/data-protection items and Internet passwords are separate stores.
 
 Global `--non-interactive` is independent: it only disables TTY interaction, even if a terminal is
 present. It does not disable presentation or out-of-band provider work. It is not an unattended
