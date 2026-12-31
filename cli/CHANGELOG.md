@@ -1,5 +1,42 @@
 # Changelog
 
+## [0.23.0](https://github.com/WayfarerLabs/agentworks/compare/v0.22.0...v0.23.0) (2026-12-31)
+
+
+### Features
+
+* **azure:** let setup require an Azure subscription ([e7ce7ad](https://github.com/WayfarerLabs/agentworks/commit/e7ce7ad3f908ec21487e074842666a8fb8a6e8e1))
+* **azure:** let setup require an Azure subscription ([3e2497c](https://github.com/WayfarerLabs/agentworks/commit/3e2497c7f63bd7e2980aa8d7e96a2dca1217ff28))
+* **env:** apply env per scope and compose launches from the applied records ([7a1baa4](https://github.com/WayfarerLabs/agentworks/commit/7a1baa4f0b4ab3dd21050a0f67032daff46adfa1))
+* **env:** join features' secret-name env to the recorded env model ([f11817e](https://github.com/WayfarerLabs/agentworks/commit/f11817edab3debf9c0c2484e9c73b3e861973818))
+* **env:** join the env features emit to the applied reader ([f1d569f](https://github.com/WayfarerLabs/agentworks/commit/f1d569f63845568f32641ac616fe1ae672acd9af))
+
+
+### Bug Fixes
+
+* close gaps in redacting the CLI's errors ([c18e459](https://github.com/WayfarerLabs/agentworks/commit/c18e459764bf1c2537ef0174c29e4948cad6930e))
+* **env:** refuse an env record that calls an applied entry emitted ([f962177](https://github.com/WayfarerLabs/agentworks/commit/f9621770717710206955dd079b0dadf3a64b130e))
+* **features:** keep a defaulted private env out of what a feature keeps ([ba6e125](https://github.com/WayfarerLabs/agentworks/commit/ba6e12523c16016077b2f09a2b8e282989f2968c))
+* import redacted_errors from its new home ([c9cc572](https://github.com/WayfarerLabs/agentworks/commit/c9cc5721489f48509b71c95fbb0a83939dea372e))
+* match a remembered secret however a guest quotes it ([bfbbb71](https://github.com/WayfarerLabs/agentworks/commit/bfbbb71a5616b0c1414d662699c15eb10b07e378))
+* redact every resolved secret from errors and operation logs ([c404e95](https://github.com/WayfarerLabs/agentworks/commit/c404e95541739e3abe173c3de5d9f502e9950d3f))
+* redact every resolved secret from operation logs and diagnostics ([f713310](https://github.com/WayfarerLabs/agentworks/commit/f71331083e6a0db9a1e5400b9ac02a7e95b225e4))
+* redact every resolved secret from the CLI's errors ([d6403fa](https://github.com/WayfarerLabs/agentworks/commit/d6403fa63a24d8b6f5b3ec1a691afe0e04c27af1))
+* redact failures while auto-starting a VM, and grant warnings ([9534bdd](https://github.com/WayfarerLabs/agentworks/commit/9534bddbc364e2e8f3c73753f47c197fe7f4d9f6))
+* **runtime:** keep a deleted session from stopping a VM's reconcile ([c9e0cfe](https://github.com/WayfarerLabs/agentworks/commit/c9e0cfe07a08bfbce190fb74199027b06a6820a9))
+* **sessions:** let a batch start go ahead when it needs fewer secrets ([499ef39](https://github.com/WayfarerLabs/agentworks/commit/499ef39db1dd01b5439e9c6e4ca1138eb0649f66))
+* **sessions:** read emitted env only when a session needs a launch ([49d83c8](https://github.com/WayfarerLabs/agentworks/commit/49d83c86375ae50713672e02eba261dd7fd9a940))
+* **sessions:** refuse an unreadable feature record before a launch changes anything ([f0f2cad](https://github.com/WayfarerLabs/agentworks/commit/f0f2cad53d79ef4db7156cb2b98e613ed3ccb224))
+
+
+### Documentation
+
+* **env:** describe emitted env and move the env change to 0.23 ([4bedf5b](https://github.com/WayfarerLabs/agentworks/commit/4bedf5bb9585b6592460216e64e5e3dfff1fd84a))
+* **env:** describe emitted secrets in the recorded env model ([8feb0e1](https://github.com/WayfarerLabs/agentworks/commit/8feb0e1bb5b1971e08049dbff21ed79f28939190))
+* **env:** name the current merge functions ([d239e57](https://github.com/WayfarerLabs/agentworks/commit/d239e57ce648ef1927ee6164d18494b4509f15d9))
+* **env:** settle wording after the env cleanups ([fde64cc](https://github.com/WayfarerLabs/agentworks/commit/fde64cc1683101ce3a04e9650c7769a61d94a286))
+* **setup:** say why an unreadable feature record refuses more than an env record ([9731432](https://github.com/WayfarerLabs/agentworks/commit/973143276bddff7d922e8986391a392e35ea1dfb))
+
 ## [0.22.0](https://github.com/WayfarerLabs/agentworks/compare/v0.21.0...v0.22.0) (2026-12-27)
 
 
