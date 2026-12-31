@@ -14,7 +14,7 @@ from __future__ import annotations
 
 import re
 from dataclasses import dataclass
-from typing import TYPE_CHECKING, Literal
+from typing import TYPE_CHECKING
 
 from agentworks.capabilities.secret_backend.client import safe_identity
 from agentworks.db import AppliedStateKey, AppliedStateSlice, VersionedPayload
@@ -25,14 +25,13 @@ from agentworks.execution.files import FileIdentity
 if TYPE_CHECKING:
     from collections.abc import Mapping
 
+    from agentworks.applied_set import ProvisionedScope
     from agentworks.db import Database
     from agentworks.db.instance_state import InstanceKind, JsonObject, JsonValue
 
-type FilesComponent = Literal["vm", "admin", "agent", "workspace"]
-
 _VERSION = 2
 _KNOWN_VERSIONS = frozenset({1, _VERSION})
-_COMPONENTS: dict[str, frozenset[FilesComponent]] = {
+_COMPONENTS: dict[str, frozenset[ProvisionedScope]] = {
     "vm": frozenset({"vm", "admin"}),
     "agent": frozenset({"agent"}),
     "workspace": frozenset({"workspace"}),
@@ -89,11 +88,11 @@ class RecordedFile:
 type ComponentFiles = dict[str, RecordedFile]
 """A component's recorded entries by key: absolute for ``vm``, relative to the scope's root otherwise."""
 
-type FilesRecord = dict[FilesComponent, ComponentFiles]
+type FilesRecord = dict[ProvisionedScope, ComponentFiles]
 """An owner's ``files`` record. An absent component is the empty mapping."""
 
 
-def encode_files(record: Mapping[FilesComponent, Mapping[str, RecordedFile]]) -> VersionedPayload:
+def encode_files(record: Mapping[ProvisionedScope, Mapping[str, RecordedFile]]) -> VersionedPayload:
     """Encode canonically: components and entries sorted, and an empty component left out."""
     components: dict[str, JsonValue] = {
         component: {"entries": [_encode_entry(key, entry) for key, entry in sorted(entries.items())]}
@@ -146,17 +145,15 @@ def decode_files(record: AppliedStateSlice) -> FilesRecord:
 
 def read_files(db: Database, kind: InstanceKind, name: str) -> FilesRecord:
     """The owner's decoded ``files`` record, or an empty one when none is stored."""
-    for record in db.instance_state.get_applied_slices(kind, name):
-        if record.key is AppliedStateKey.FILES:
-            return decode_files(record)
-    return {}
+    record = db.instance_state.get_applied_slice(kind, name, AppliedStateKey.FILES)
+    return {} if record is None else decode_files(record)
 
 
 def write_files(
     db: Database,
     kind: InstanceKind,
     name: str,
-    component: FilesComponent,
+    component: ProvisionedScope,
     entries: Mapping[str, RecordedFile],
     *,
     operation: str,
@@ -189,7 +186,7 @@ def _encode_entry(key: str, entry: RecordedFile) -> JsonValue:
     return {"key": key, "mode": entry.mode, "declared_by": {"kind": kind, "name": declarer}, "content": content}
 
 
-def _decode_component(component: FilesComponent, value: object) -> ComponentFiles:
+def _decode_component(component: ProvisionedScope, value: object) -> ComponentFiles:
     if not isinstance(value, dict) or set(value) != {"entries"} or not isinstance(value["entries"], list):
         raise ValueError
     entries: ComponentFiles = {}
@@ -214,7 +211,7 @@ def _decode_declarer(value: object) -> tuple[str, str]:
     return _text(value["kind"]), _text(value["name"])
 
 
-def _decode_content(component: FilesComponent, value: object) -> RecordedContent:
+def _decode_content(component: ProvisionedScope, value: object) -> RecordedContent:
     if not isinstance(value, dict):
         raise ValueError
     match value.get("kind"):

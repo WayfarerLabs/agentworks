@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass, replace
+from dataclasses import dataclass
 from typing import TYPE_CHECKING, cast
 
 from agentworks.capabilities.config import validate_own_config
@@ -23,8 +23,7 @@ if TYPE_CHECKING:
     from agentworks.db.instance_state import InstanceKind
     from agentworks.env.entry import EnvEntry
     from agentworks.env.identity import ResourceContext
-    from agentworks.env.merge import EmittedEnv
-    from agentworks.feature_setup.model import FeatureComponent, FeatureRecord
+    from agentworks.feature_setup.model import EmittedByComponent, FeatureComponent, FeatureRecord
     from agentworks.resources.registry import Registry
     from agentworks.schema import CapabilityConfig
     from agentworks.secrets.base import SecretDecl
@@ -78,17 +77,26 @@ class FeatureInputs:
             render_plaintext(private_env(feature), values, field=self._private_env_field(name))
 
     def secret_declarations(self, registry: Registry) -> tuple[SecretDecl, ...]:
-        """The source-free footprint: the scope env's secrets, then each activation's own, which may repeat one."""
+        """The source-free footprint: the scope env's secrets, then each activation's own, which may repeat one.
+
+        As for the harness integrations (``SetupInputs.secret_declarations``),
+        an ancestor's applied ``env`` may name a secret the config no longer
+        declares.
+        """
         from agentworks.orchestration.secrets import secret_declarations
         from agentworks.secrets.orchestration import compute_needed_secrets
 
-        scope = compute_needed_secrets([setup_environment_target(self.target)], registry)
+        scope = compute_needed_secrets(
+            [setup_environment_target(self.target)], registry, allow_transient_auto_declare=True
+        )
         own = [name for feature in self.bind(registry).values() for name in feature.secret_names()]
         return (*scope, *secret_declarations(own, registry))
 
-    def environment(self, values: Mapping[str, str], context: ResourceContext, emitted: EmittedEnv) -> dict[str, str]:
+    def environment(
+        self, values: Mapping[str, str], context: ResourceContext, emitted: EmittedByComponent
+    ) -> dict[str, str]:
         """The scope env a facet operation of this component inherits, with what features ``emitted`` below it."""
-        return setup_environment(replace(self.target, emitted=emitted), values, context)
+        return setup_environment(self.target, values, context, emitted)
 
     def private_environment(
         self, name: str, feature: Feature, values: Mapping[str, str], context: ResourceContext

@@ -79,7 +79,8 @@ A session feature differs from the other facets in four ways:
 - **What it emits lasts for that one launch.** Emitted env joins the launch's env, unless the
   session template itself authors the name, and emitted hints join the session's artifacts. Neither
   is stored as env for later launches, so `agw env show --session` shows the session's env without
-  it.
+  it. The session's record keeps only the names, so a running session is not reported as out of date
+  over a variable its own feature set.
 - **A failure refuses the launch.** The error names the feature and the session. A session being
   created is not created, and resources the same command created for it are removed as for any other
   failed create. On start and restart the session is left as it was, still running if it was
@@ -225,7 +226,8 @@ whether yours is a literal or a secret. Across scopes the usual order holds (ses
 admin, then workspace, then VM), so an agent's emitted value replaces one you authored on the VM.
 When two features on one owner emit the same name, the one declared later wins and the operation
 warns when that first happens, and again when the features emitting the name or their order change.
-`agw env show` shows the winning value and, for an emitted one, the feature it came from.
+`agw env show` shows the winning value and, for an emitted one, the feature it came from. Emitted
+env never shows as a pending change: it is in use as soon as the feature has run.
 
 How long an emitted value lasts:
 
@@ -237,7 +239,9 @@ How long an emitted value lasts:
 - Removing the activation removes its env at the owner's next create or reinit, even if the
   retirement itself stays pending.
 - A workspace facet runs once, so its env is fixed when the workspace is created.
-- A running session keeps the env it launched with.
+- A running session keeps the env it launched with. When an emitted value it took from its VM,
+  workspace or user has since changed, `agw session describe` shows `launch-env: drift`, and
+  `agw session restart` picks the change up.
 
 Agentworks refuses an emitted name it manages itself (`AGENTWORKS_*`) and an emitted value that
 equals one of the secrets you gave the feature. It cannot recognize a credential a tool generated,

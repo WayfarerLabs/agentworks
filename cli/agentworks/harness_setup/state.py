@@ -64,10 +64,8 @@ def decode_native_setup(record: AppliedStateSlice) -> NativeSetupState:
 
 def read_native_setup(db: Database, kind: InstanceKind, name: str) -> NativeSetupState:
     """Read one closed slice, preserving unknown versions by refusing mutation."""
-    for record in db.instance_state.get_applied_slices(kind, name):
-        if record.key is AppliedStateKey.HARNESS_NATIVE_SETUP:
-            return decode_native_setup(record)
-    return NativeSetupState()
+    record = db.instance_state.get_applied_slice(kind, name, AppliedStateKey.HARNESS_NATIVE_SETUP)
+    return NativeSetupState() if record is None else decode_native_setup(record)
 
 
 def write_native_setup(

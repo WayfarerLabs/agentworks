@@ -6,7 +6,7 @@ import pytest
 
 from agentworks.env import ResourceContext
 from agentworks.errors import ValidationError
-from agentworks.interpolation import context_values, render_template, runtime_values
+from agentworks.interpolation import context_values, escape_literal, render_template, runtime_values
 
 
 def test_context_uses_linux_identity_and_optional_resource_facts() -> None:
@@ -103,3 +103,23 @@ def test_error_does_not_echo_surrounding_input_or_replacements() -> None:
     with pytest.raises(ValidationError) as caught:
         render_template(sensitive + "${agw:unknown}", {"user_name": sensitive}, field="env.TOKEN")
     assert sensitive not in repr((caught.value.args, vars(caught.value)))
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "",
+        "plain $HOME ${HOME} $$",
+        "${agw:vm_name}",
+        "$${agw:vm_name}",
+        "$$${agw:",
+        "$$$${agw:x}${agw:y}",
+        "${agw:",
+        "${agw:not a name}",
+        "${agw:${agw:vm_name}}",
+        "$",
+        "$${ag${agw:w:",
+    ],
+)
+def test_an_escaped_literal_renders_back_to_itself(text: str) -> None:
+    assert render_template(escape_literal(text), {"vm_name": "box"}, field="env.X") == text

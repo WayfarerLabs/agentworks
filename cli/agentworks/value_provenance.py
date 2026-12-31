@@ -14,6 +14,8 @@ from typing import TYPE_CHECKING
 if TYPE_CHECKING:
     from collections.abc import Mapping
 
+    from agentworks.resources.inheritance import LayerSource
+
 type ProvenancePath = tuple[str | int, ...]
 
 
@@ -63,9 +65,20 @@ def longest_prefix_value[T](values: Mapping[ProvenancePath, T], path: Provenance
     return None
 
 
+def declaring_layer(
+    provenance: Mapping[ProvenancePath, tuple[LayerSource, ...]], path: ProvenancePath
+) -> tuple[str, str]:
+    """The resource kind and name of the last layer that contributed ``path``, a value a template resolution holds."""
+    sources = longest_prefix_value(provenance, path)
+    if not sources:
+        raise AssertionError("a resolved template records the provenance of each of its fields")
+    return sources[-1].resource_kind, sources[-1].name
+
+
 __all__ = [
     "LayerContribution",
     "LayerContributionKind",
     "ProvenancePath",
+    "declaring_layer",
     "longest_prefix_value",
 ]

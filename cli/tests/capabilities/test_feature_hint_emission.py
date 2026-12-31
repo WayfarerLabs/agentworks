@@ -15,6 +15,7 @@ from agentworks.artifacts.inspection import inspect_artifacts
 from agentworks.artifacts.model import ArtifactGroup, ArtifactOwner
 from agentworks.artifacts.routing import session_artifacts
 from agentworks.artifacts.state import capture_owner, read_captures
+from agentworks.env.applied import ScopeTable
 from agentworks.errors import StateError
 from agentworks.feature_setup.hints import capture_with_emitted_hints, without_withdrawn_hints
 from agentworks.feature_setup.model import FeatureRecord
@@ -22,8 +23,6 @@ from agentworks.feature_setup.state import read_feature_setup
 from agentworks.harness_setup.state import read_native_setup
 from agentworks.owner_setup.lifecycle import (
     apply_agent_setup,
-    prepare_agent_setup,
-    prepare_workspace_setup,
     withdraw_outdated_emissions,
 )
 from agentworks.owner_setup.outcomes import SetupFailure
@@ -32,6 +31,7 @@ from agentworks.workspaces.templates import ResolvedTemplate
 from tests.capabilities.test_feature_setup_lifecycle import _SHELL, _features, harness_calls, parent, registry
 from tests.capabilities.test_native_setup_lifecycle import native, vm
 from tests.declared_files._apply_support import no_files
+from tests.env_support import prepare_agent, prepare_workspace
 from tests.feature_fixtures import doubles
 from tests.nested_locks_support import holding_vm
 
@@ -113,7 +113,7 @@ def test_a_hint_emitted_on_workspace_create_commits_with_the_workspace_row(db, r
     template = ResolvedTemplate("default", features=_features(double={"emit_hints": {"note": "emitted"}}))
     failures: list[SetupFailure] = []
     with holding_vm(db, vm.name, new_workspace="project") as held:
-        plan = prepare_workspace_setup(db, registry, vm=vm, name="project", template=template, root="/work/project")
+        plan = prepare_workspace(db, registry, vm=vm, name="project", template=template, root="/work/project")
         realize_workspace(
             db,
             MagicMock(paths=MagicMock(vm_workspaces="/srv/workspaces")),
@@ -125,6 +125,7 @@ def test_a_hint_emitted_on_workspace_create_commits_with_the_workspace_row(db, r
             setup_plan=plan,
             setup_values={"vm-secret": "vm-private"},
             declared_files=no_files("workspace"),
+            env=ScopeTable({}),
             held=held,
         )
     assert failures == [] and db.get_workspace("project") is not None
@@ -138,7 +139,7 @@ def test_a_hint_emitted_on_workspace_create_commits_with_the_workspace_row(db, r
 def _create(db: Any, registry: Any, vm: Any, template: ResolvedAgentTemplate) -> list[SetupFailure]:
     failures: list[SetupFailure] = []
     with holding_vm(db, vm.name) as held:
-        plan = prepare_agent_setup(db, registry, vm=vm, name="agent", template=template)
+        plan = prepare_agent(db, registry, vm=vm, name="agent", template=template)
         realize_agent(
             db,
             MagicMock(),
@@ -151,6 +152,7 @@ def _create(db: Any, registry: Any, vm: Any, template: ResolvedAgentTemplate) ->
             setup_plan=plan,
             setup_values={"vm-secret": "vm-private"},
             declared_files=no_files("agent"),
+            env=ScopeTable({}),
             held=held,
         )
     return failures
@@ -158,7 +160,7 @@ def _create(db: Any, registry: Any, vm: Any, template: ResolvedAgentTemplate) ->
 
 def _reinit(db: Any, registry: Any, vm: Any, template: ResolvedAgentTemplate) -> list[SetupFailure]:
     failures: list[SetupFailure] = []
-    plan = prepare_agent_setup(db, registry, vm=vm, name="agent", template=template)
+    plan = prepare_agent(db, registry, vm=vm, name="agent", template=template)
     assert plan is not None
     with holding_vm(db, vm.name) as held:
         apply_agent_setup(
@@ -265,7 +267,7 @@ def test_a_withdrawn_hint_is_not_routed_and_others_still_are(db, registry, vm, n
 
     assert routed() == {"shared", "note", "other"}
     template = replace(template, features=_features(second={"emit_hints": {"other": "kept"}}))
-    plan = prepare_agent_setup(db, registry, vm=vm, name="agent", template=template)
+    plan = prepare_agent(db, registry, vm=vm, name="agent", template=template)
     assert plan is not None
     withdraw_outdated_emissions(db, registry, (plan,), operation="agent-reinit")
 

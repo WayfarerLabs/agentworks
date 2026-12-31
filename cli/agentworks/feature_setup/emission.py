@@ -19,7 +19,7 @@ from agentworks.sources import SourceRefError
 if TYPE_CHECKING:
     from collections.abc import Collection
 
-    from agentworks.env.merge import EmittedValue
+    from agentworks.env.entry import EmittedValue
 
 
 @dataclass(frozen=True)

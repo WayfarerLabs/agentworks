@@ -24,7 +24,6 @@ Usage at a manager entry point:
             workspace=workspace_template.env,
             admin=admin_template(registry).env,  # admin mode: only admin scope
             session=session_template.env,
-            emitted=emitted_env(db, vm=vm.name, workspace=workspace.name, agent=None),
         ),
     ]
     values = resolve_for_command(
@@ -39,8 +38,8 @@ The orchestrator is generic: it doesn't know about VMs, workspaces, or
 agents. It just walks env dicts.
 
 Plaintext interpolation leaves secret-reference names unchanged, so the secret
-union depends only on the winning entries' secret arms: those of the authored
-winners, and of the entries features emitted that win over them.
+union depends only on the winning entries' secret arms, and on the secrets a
+target says features handed on.
 
 **Non-interactive errors:** ``resolve_for_command`` raises
 ``SecretUnavailableError`` if the active sources cannot satisfy a
@@ -56,7 +55,7 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING
 
-from agentworks.env.merge import EmittedEnv, effective_env, emitted_winners
+from agentworks.env.merge import effective_env
 from agentworks.errors import StateConflictError, StateError
 from agentworks.secrets.policy import TtyInteractionPolicy, require_exact_tty_interaction_policy
 
@@ -78,16 +77,17 @@ class SecretTarget:
     Admin and agent are mutually exclusive (the merge layer raises
     ``ValueError`` if both are set).
 
-    Targets do not carry DB rows. Callers resolve templates first and
+    Targets do not carry DB rows. Callers read each scope's env first (a
+    launch through :func:`agentworks.env.applied.applied_scopes`) and
     construct targets from the resulting env dicts, which keeps the
-    orchestrator decoupled from DB / template-resolution code and makes
+    orchestrator decoupled from DB and template-resolution code and makes
     unit tests trivially construct fake targets.
 
-    ``emitted`` holds what features emitted at the same scopes, beside the
-    authored tables and never in them. It counts only toward the secrets
-    the target needs. Declaration hashes and placeholder validation read
-    the authored tables, so a target built for those passes an empty one. It
-    is required so that no site which collects secrets can forget it.
+    ``handed_on`` holds the further secrets the site needs, which entries
+    its owners' features emitted name
+    (:meth:`agentworks.env.applied.EnvScopes.target`). They are no
+    declaration, so declaration hashes and placeholder validation, which read
+    the scopes alone, never see them.
 
     Equality: ``label`` is excluded. Two targets with the same env
     dicts but different labels compare equal. Hashing is not supported:
@@ -101,7 +101,7 @@ class SecretTarget:
     admin: dict[str, EnvEntry] | None = None
     agent: dict[str, EnvEntry] | None = None
     session: dict[str, EnvEntry] | None = None
-    emitted: EmittedEnv = field(kw_only=True)
+    handed_on: tuple[HandedOnSecretDecl, ...] = ()
     label: str | None = field(default=None, compare=False)
     """Optional human-readable label for diagnostics. Not part of
     equality, hashing, or identity."""
@@ -113,20 +113,15 @@ class SecretTarget:
         the corresponding invocation context. Its managed identity keys cannot
         contribute authored plaintext or secret references.
         """
-        from agentworks.env.identity import SESSION_IDENTITY_KEYS, WORKSPACE_IDENTITY_KEYS
+        from agentworks.env.identity import managed_identity_keys
 
-        identity_keys = set[str]()
-        if self.workspace is not None:
-            identity_keys.update(WORKSPACE_IDENTITY_KEYS)
-        if self.session is not None:
-            identity_keys.update(SESSION_IDENTITY_KEYS)
         return effective_env(
             vm=self.vm,
             workspace=self.workspace,
             admin=self.admin,
             agent=self.agent,
             session=self.session,
-            identity_keys=identity_keys,
+            identity_keys=managed_identity_keys(workspace=self.workspace is not None, session=self.session is not None),
         )
 
     def authored_secrets(self) -> dict[str, str]:
@@ -136,26 +131,6 @@ class SecretTarget:
         secret: that emission may be gone by the time env is composed.
         """
         return {key: entry.secret for key, entry in self.effective_env().items() if entry.secret is not None}
-
-    def emitted_secrets(self) -> tuple[HandedOnSecretDecl, ...]:
-        """The secret each emitted entry that wins names: the winners ``compose_env`` uses.
-
-        Each as the declaration to use when no configuration declares the secret.
-        """
-        from agentworks.secrets.base import HandedOnSecretDecl
-
-        winners = emitted_winners(
-            self.emitted,
-            vm=self.vm,
-            workspace=self.workspace,
-            user=self.admin if self.agent is None else self.agent,
-            session=self.session,
-        )
-        return tuple(
-            HandedOnSecretDecl.for_entry(entry.secret, env_var=key, owner=self.emitted.owners[scope])
-            for key, (scope, entry) in winners.items()
-            if not isinstance(entry, str)
-        )
 
     def validate_context(self, values: Mapping[str, str]) -> None:
         """Check authored winning plaintext before the operation resolves secrets."""
@@ -188,7 +163,7 @@ def require_targets_resolved(
     no new secret passes. It reads only ``values`` and never prompts.
     """
     for target in targets:
-        needed = (*target.authored_secrets().values(), *(decl.name for decl in target.emitted_secrets()))
+        needed = (*target.authored_secrets().values(), *(decl.name for decl in target.handed_on))
         if any(name not in values for name in needed):
             raise StateConflictError(
                 message, entity_kind=entity_kind, entity_name=entity_name, hint="Run the command again."
@@ -207,8 +182,8 @@ def compute_needed_secrets(
     (preserving the scope precedence ladder
     ``session > (agent | admin) > workspace > vm``), collects the declared
     secrets those merged env dicts reference, and unions the results
-    across all targets. The secrets named by the emitted entries that win
-    follow each target's authored ones.
+    across all targets. What each target's features handed on follows its
+    authored ones.
 
     The result preserves first-encounter order across targets, for
     deterministic prompting order. Referenced names are
@@ -219,9 +194,9 @@ def compute_needed_secrets(
     publisher/finalize bug, or a hand-built registry that skipped it)
     and raises loudly: silently dropping the name would surface later
     as a mysterious "secret didn't resolve" far from the cause.
-    ``allow_transient_auto_declare`` accepts such a name instead. An emitted
-    name is always accepted: it comes from a stored record, and the
-    configuration that declared the secret may since have dropped it. Its
+    ``allow_transient_auto_declare`` accepts such a name instead. One that a
+    feature handed on is always accepted: it comes from a stored record, and
+    the configuration that declared the secret may since have dropped it. Its
     declaration then says which owner's feature handed the name on.
     """
     from agentworks.resources.access import secret_decls
@@ -249,7 +224,7 @@ def compute_needed_secrets(
                 decl = _transient_auto_declared_secret(name)
             seen.add(name)
             out.append(decl)
-        for handed_on in target.emitted_secrets():
+        for handed_on in target.handed_on:
             if handed_on.name not in seen:
                 seen.add(handed_on.name)
                 out.append(decls.get(handed_on.name) or handed_on)

@@ -119,7 +119,7 @@ def test_a_base_template_gone_with_a_stored_overlay_keeps_every_file_and_its_rec
     assert ["gone" in warning for warning in captured_output.warnings] == [True]
 
 
-def test_a_base_template_gone_with_nothing_recorded_changes_nothing_and_warns_nothing(
+def test_a_base_template_gone_with_nothing_recorded_changes_nothing_and_still_warns(
     db: Database,
     make_config: Callable[..., Config],
     repair: tuple[ModeledGuest, list[str], Callable[[Config], None]],
@@ -134,7 +134,7 @@ def test_a_base_template_gone_with_nothing_recorded_changes_nothing_and_warns_no
 
     assert _file_requests(events) == []
     assert read_files(db, "workspace", "ws1") == {}
-    assert not any("gone" in warning for warning in captured_output.warnings)
+    assert ["gone" in warning for warning in captured_output.warnings] == [True]
 
 
 def _held_failure_keeps_the_record_and_runs_every_access_step(

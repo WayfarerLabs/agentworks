@@ -31,6 +31,9 @@ spec:
   each its own secret name, all required. The steps below describe `client-secret`;
   [Client certificate](#client-certificate) says what differs.
 - `subscription`: optional subscription ID or name to make the default.
+- `require_subscriptions`: optional, `false` by default. When true, the sign-in omits
+  `--allow-no-subscriptions`, so `az` refuses a principal that can see no subscription. It has
+  stored the credential by then; Undo, below, applies.
 
 Typed fields, not env names: the config validates when the declaration loads, a missing secret fails
 prediction before anything runs, `agw resource explain feature/azure` documents the fields, and no
@@ -52,7 +55,8 @@ Operator-authored values are passed as `--option=value`.
    `azure` on the VM's template and run `agw vm reinit`. A probe cannot tell a VM facet that was
    never activated from one that failed, so the hint covers both.
 2. **Sign in**, with the secret as the request's standard input and stream logging off for the
-   request. A principal with no subscription signs in at tenant level.
+   request. A principal with no subscription signs in at tenant level, unless
+   `require_subscriptions` is set.
 
    ```sh
    az login --service-principal --username=<client> --tenant=<tenant> \
@@ -176,7 +180,7 @@ the old identity used, so that identity keeps working. When the config changed, 
 hint are withheld as well ([`files-lld.md`](files-lld.md)), so core tells no new session that it is
 signed in (a copy of the hint that an integration already placed is the exception in `files-lld.md`,
 **Emission after a failure**). The failure is reported and recorded as any other, and when the
-recorded config used a certificate it is also reported as incomplete that the earlier sign-in can
+recorded config used a certificate it is also reported as incomplete that the earlier sign-in may
 get no new tokens until setup succeeds. That covers a changed client, a switch to a client secret,
 and a missing `az`. When both configs name the same certificate secret, the note says "unless the
 certificate is still the one it used", since the feature cannot see whether the value changed. A

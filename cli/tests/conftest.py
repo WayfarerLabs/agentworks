@@ -28,7 +28,6 @@ from agentworks.manifests.loader import RESOURCES_DIRNAME
 from agentworks.output import Role, StatusStyle, Target, _render_header
 from agentworks.resources.registry import Registry
 from agentworks.schema import CapabilityBlock
-from tests.secret_target_support import authored_target
 from tests.ssh_fixtures import write_test_ssh_keypair
 
 if TYPE_CHECKING:
@@ -958,21 +957,21 @@ class _StubSessionTemplate:
     features: dict[str, object] = {}  # noqa: RUF012 - mutable class attr is fine for a stub
 
 
-def empty_secret_target(label: str = "test"):  # noqa: ANN201 - test helper
-    """A real, empty ``SecretTarget``: the stub for the env-chain seam.
+def stub_session_template(monkeypatch: pytest.MonkeyPatch, template: object) -> None:
+    """Have the session commands resolve ``template`` as the only declaring layer, whatever they select."""
+    from agentworks.resources.inheritance import LayeredResolution, LayerSource, LayerSourceKind
+    from agentworks.sessions import manager as session_manager
 
-    The orchestrated session commands register their env target on the
-    operation's REAL resolver (``register_targets``), so a bare ``None``
-    or sentinel object no longer survives the seam; an empty target
-    walks the same code with zero referenced secrets.
-    """
+    def resolve(*_args: object, **_kwargs: object) -> LayeredResolution[object]:
+        source = LayerSource(LayerSourceKind.TEMPLATE, "session-template", "stub")
+        return LayeredResolution(template, {("env",): (source,)})
 
-    return authored_target(vm={}, label=label)
+    monkeypatch.setattr(session_manager, "_resolve_layered_template", resolve)
 
 
 def stub_session_resolvers(monkeypatch: pytest.MonkeyPatch) -> None:
-    """Stub the session-template, env, and eager-resolve helpers in
-    ``sessions.manager``.
+    """Stub the session-template, env composition, and eager-resolve helpers
+    the session commands use.
 
     Several tests construct a ``SimpleNamespace`` config that omits the
     ``vm_templates`` / ``agent_templates`` attributes (and can't publish
@@ -981,26 +980,16 @@ def stub_session_resolvers(monkeypatch: pytest.MonkeyPatch) -> None:
     transport plumbing, not env composition) without expanding the fake
     config.
 
-    Also stubs the Phase 6 eager-prompting orchestration: ``create_session``
-    and ``restart_session`` call ``_session_secret_target`` +
-    ``resolve_for_command`` before the first mutation. Tests that don't
-    care about secret resolution patch both out.
     """
     from agentworks.resources.inheritance import LayeredResolution
     from agentworks.sessions import manager as session_manager
 
-    monkeypatch.setattr(session_manager, "_resolve_template", lambda *a, **k: _StubSessionTemplate())
+    stub_session_template(monkeypatch, _StubSessionTemplate())
     monkeypatch.setattr(
         "agentworks.sessions.templates.resolve_template_with_provenance",
         lambda *a, **k: LayeredResolution(_StubSessionTemplate(), {}),
     )
-    monkeypatch.setattr(session_manager, "_resolve_session_env", lambda *a, **k: {})
-    monkeypatch.setattr(session_manager, "_session_secret_target", lambda *a, **k: empty_secret_target())
-    monkeypatch.setattr(
-        session_manager,
-        "_session_secret_target_pre_create",
-        lambda *a, **k: empty_secret_target(),
-    )
+    monkeypatch.setattr(session_manager, "_compose_session_env", lambda *a, **k: {})
     # ``resolve_for_command`` is imported locally inside create_session /
     # restart_session, so patch its module-level home; the import inside
     # the function picks up the patched version.
