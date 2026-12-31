@@ -51,14 +51,15 @@ No permanent doc refers to this directory.
   references, backup and restore, and the Azure certificate feature with two identities.
 - **Integration round 2**, on the final head `d239e57ce`: the
   [report](https://github.com/WayfarerLabs/agentworks/pull/1100#issuecomment-8251611366) repeated
-  that, added Azure client secret and Key Vault, found no product defect, and recommended merging
-  as-is.
+  that, added an admin-mode session, Azure client secret and Key Vault, found no product defect, and
+  recommended merging as-is.
 - **CI:** green on `d239e57ce`, on Linux (Python 3.12, 3.13 and 3.14) and Windows.
 
 **Not validated live.** An upgrade of a released 0.22 install, so the fallback has run only in
-tests; admin-mode sessions; Windows and WSL2; any VM platform but Lima; damaged records, and batch
-starts and restarts, which the reports do not mention; and a feature that emits a secret's name,
-which no stock feature does. The operator merged #1100 with these gaps. No issue tracks them.
+tests; admin mode beyond that one session; Windows and WSL2; any VM platform but Lima; damaged
+records, and batch starts and restarts, which the reports do not mention; and a feature that emits a
+secret's name, which no stock feature does. The operator merged #1100 with these gaps. No issue
+tracks them.
 
 ## Known and accepted
 
