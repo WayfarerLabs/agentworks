@@ -9,7 +9,8 @@ needs independently testable increments. This checkpoint changes no runtime beha
 - [x] Demonstrate a full remote boot, root script execution and checksum persistence on disposable
       hardware. Record [pilot evidence and limitations](prior-art-research.md).
 - [ ] Select a supported host supervisor. Prove sustained guest writes after the initiating SSH
-      session closes, then verify restart after host reboot with the workstation offline.
+      session closes, then verify an explicit host-local start after host reboot with the
+      workstation offline.
 - [ ] Document the storage protocol in a low-level design. Prove a second writer cannot open the
       same disk through another host or portal. Test loss of the storage connection and safe
       recovery.
@@ -21,11 +22,13 @@ needs independently testable increments. This checkpoint changes no runtime beha
 - [ ] Add the site models, secret bindings and host worker for local and SSH placement. Test invalid
       configurations, bounded host disk use, secret redaction and worker compatibility.
 - [ ] Implement prepared disks. Verify identity changes fail closed and compare storage before and
-      after failed creation and deletion to exclude unintended initialization or destruction.
+      after failed creation and deletion to exclude unintended initialization or destruction. Test
+      failed logout, forced row removal and refusal to reuse stale guest credentials.
 - [ ] Implement TrueNAS provisioning, ownership records and cleanup. Inject interruption before and
       after each mutation. Verify retained rows, retry safety and protection of shared resources.
 - [ ] Implement lifecycle operations, root scripts and recovery. Test both storage modes through the
-      shipped CLI, including duplicate requests, unavailable hosts and interrupted bootstrap.
+      shipped CLI, including duplicate requests, verified stopped state, identity mismatches,
+      unavailable hosts and interrupted bootstrap.
 - [ ] Register the platform with samples and guide coverage. Run project checks and exercise
       existing Lima sites for regressions. Record live outcomes, review findings and remaining gaps
       before requesting merge review.

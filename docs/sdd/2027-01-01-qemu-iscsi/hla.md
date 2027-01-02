@@ -25,9 +25,10 @@ a lost response.
 
 ## Two storage choices
 
-- **Prepared iSCSI.** The site maps a VM name to a prepared bootable logical unit, expected device
-  identity, initiator and authentication reference. Verify the device and exclusive access before
-  starting. Reject blank or incompatible media. Never initialize, resize or destroy supplied media.
+- **Prepared iSCSI.** The site maps a VM name to a prepared boot disk, expected device identity,
+  initiator and authentication reference. Verify the device and exclusive access before starting.
+  Accept only trusted fresh images with no prior guest identity. Reject blank or incompatible media.
+  Never initialize, resize or destroy supplied media.
 - **TrueNAS-managed iSCSI.** The site selects a verified API endpoint, secret reference, parent
   dataset, storage endpoint, existing portal and allowed host. The host provisions one volume,
   initiator restriction, authentication record, target, extent and mapping per allocation. Use a
@@ -35,9 +36,9 @@ a lost response.
 
 Both paths require a storage-enforced single writer across hosts. A local lock or a list of current
 sessions alone cannot prove exclusivity. Block activation until the selected storage system can
-demonstrate a working fence. Keep authentication material out of arguments, logs, metadata and guest
-images. Use a protected storage network because login authentication alone provides no traffic
-confidentiality.
+demonstrate a working fence. Keep storage authentication material out of arguments, logs, metadata
+and guest images. Use a protected storage network because login authentication alone provides no
+traffic confidentiality.
 
 ## Failure and recovery
 
@@ -48,10 +49,19 @@ match alone cannot authorize adoption or deletion. Use the platform's retained p
 keep a failed VM row reachable whenever cleanup is uncertain.
 
 Start verifies ownership, placement, disk identity and the fence. Stop confirms shutdown and writer
-release before reporting success. A missing monitor or unreachable host yields unknown state. On
-delete, verify ownership again, remove managed resources in reverse dependency order and preserve
+release before reporting success. Report stopped only when the supervisor confirms that the
+allocation has no running process and the writer has been released. An unreachable host or missing
+evidence yields unknown state. Before every guest command, reject a placement or process identity
+mismatch with a state error.
+
+On delete, verify ownership again, remove managed resources in reverse dependency order and preserve
 the record until cleanup is confirmed. A retry must tolerate resources already removed by that
 allocation. External disks survive every path. Refuse to act on replacement resources.
+
+The host keeps unresolved ownership records even if forced deletion removes the database row.
+Tailnet logout is best effort and can be skipped on a stopped VM. Treat retained disks as containing
+live credentials. Require the operator to revoke the old node and prepare a fresh image without old
+SSH keys or other secrets before assigning supplied storage to a new VM.
 
 ## Network boundary
 
