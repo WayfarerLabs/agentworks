@@ -11,9 +11,9 @@ needs independently testable increments. This checkpoint changes no runtime beha
 - [ ] Select a supported host supervisor. Prove sustained guest writes after the initiating SSH
       session closes, then verify an explicit host-local start after host reboot with the
       workstation offline.
-- [ ] Document the storage protocol in a low-level design. Prove a second writer cannot open the
-      same disk through another host or portal. Test loss of the storage connection and safe
-      recovery.
+- [ ] Document the storage protocol in a low-level design. Verify that a competing process on the
+      same host or another host cannot write to the disk through any portal while the first writer
+      holds it. Test loss of the storage connection and safe recovery.
 - [ ] Document a host network policy. Verify Tailscale enrollment, expected outbound access and
       blocked access to private destinations over IPv4 and IPv6, including from guest root.
 
